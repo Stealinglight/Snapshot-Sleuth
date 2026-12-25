@@ -105,14 +105,6 @@ export class StorageConstruct extends Construct {
         },
       ],
       removalPolicy: cdk.RemovalPolicy.RETAIN,
-      // Enable CORS for signature upload tools
-      cors: [
-        {
-          allowedMethods: [s3.HttpMethods.GET, s3.HttpMethods.PUT],
-          allowedOrigins: ['*'], // Restrict in production
-          allowedHeaders: ['*'],
-        },
-      ],
     });
 
     // Add tags
@@ -127,13 +119,6 @@ export class StorageConstruct extends Construct {
    */
   public grantSignatureRead(grantee: iam.IGrantable): void {
     this.signaturesBucket.grantRead(grantee);
-  }
-
-  /**
-   * Grant write access to evidence bucket for a Fargate task role
-   */
-  public grantEvidenceWrite(grantee: iam.IGrantable): void {
-    this.evidenceBucket.grantWrite(grantee);
   }
 
   /**

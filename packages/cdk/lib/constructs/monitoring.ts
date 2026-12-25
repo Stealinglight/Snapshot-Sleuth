@@ -32,6 +32,11 @@ export class MonitoringConstruct extends Construct {
       this.alarmTopic.addSubscription(
         new subscriptions.EmailSubscription(props.alarmEmail)
       );
+    } else {
+      cdk.Annotations.of(this).addWarningV2(
+        'snapshot-sleuth:noNotificationRecipient',
+        'Nobody receives the case notifications and the failure alarm. Set ALARM_EMAIL or use -c alarmEmail=<address>.'
+      );
     }
 
     // Create CloudWatch dashboard
@@ -61,8 +66,10 @@ Automated Cloud Forensics and Incident Response Dashboard`,
   /**
    * Add workflow metrics to dashboard
    */
-  addWorkflowMetrics(_stateMachineArn: string): void {
+  addWorkflowMetrics(stateMachineArn: string): void {
     const namespace = 'AWS/States';
+    // Without it the metrics count all workflows in the account
+    const dimensionsMap = { StateMachineArn: stateMachineArn };
 
     this.dashboard.addWidgets(
       new cloudwatch.GraphWidget({
@@ -72,18 +79,21 @@ Automated Cloud Forensics and Incident Response Dashboard`,
           new cloudwatch.Metric({
             namespace,
             metricName: 'ExecutionsStarted',
+            dimensionsMap,
             statistic: 'Sum',
             period: cdk.Duration.minutes(5),
           }),
           new cloudwatch.Metric({
             namespace,
             metricName: 'ExecutionsSucceeded',
+            dimensionsMap,
             statistic: 'Sum',
             period: cdk.Duration.minutes(5),
           }),
           new cloudwatch.Metric({
             namespace,
             metricName: 'ExecutionsFailed',
+            dimensionsMap,
             statistic: 'Sum',
             period: cdk.Duration.minutes(5),
           }),
@@ -96,6 +106,7 @@ Automated Cloud Forensics and Incident Response Dashboard`,
           new cloudwatch.Metric({
             namespace,
             metricName: 'ExecutionTime',
+            dimensionsMap,
             statistic: 'Average',
             period: cdk.Duration.minutes(5),
           }),
@@ -103,21 +114,26 @@ Automated Cloud Forensics and Incident Response Dashboard`,
       })
     );
 
-    // Create alarm for failed executions
-    const failedExecutionsAlarm = new cloudwatch.Alarm(this, 'FailedExecutionsAlarm', {
-      metric: new cloudwatch.Metric({
-        namespace,
-        metricName: 'ExecutionsFailed',
-        statistic: 'Sum',
-        period: cdk.Duration.minutes(5),
-      }),
-      threshold: 1,
-      evaluationPeriods: 1,
-      alarmDescription: 'Alert when workflow executions fail',
-    });
-
-    failedExecutionsAlarm.addAlarmAction({
-      bind: () => ({ alarmActionArn: this.alarmTopic.topicArn }),
-    });
+    // Step Functions does not count an execution that reaches its time limit as failed
+    for (const [id, metricName, alarmDescription] of [
+      ['FailedExecutionsAlarm', 'ExecutionsFailed', 'Alert when workflow executions fail'],
+      ['TimedOutExecutionsAlarm', 'ExecutionsTimedOut', 'Alert when workflow executions reach their time limit'],
+    ]) {
+      const alarm = new cloudwatch.Alarm(this, id, {
+        metric: new cloudwatch.Metric({
+          namespace,
+          metricName,
+          dimensionsMap,
+          statistic: 'Sum',
+          period: cdk.Duration.minutes(5),
+        }),
+        threshold: 1,
+        evaluationPeriods: 1,
+        alarmDescription,
+      });
+      alarm.addAlarmAction({
+        bind: () => ({ alarmActionArn: this.alarmTopic.topicArn }),
+      });
+    }
   }
 }

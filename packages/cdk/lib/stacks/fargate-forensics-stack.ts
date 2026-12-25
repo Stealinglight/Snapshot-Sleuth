@@ -98,7 +98,10 @@ export const DEFAULT_TOOL_CONFIGS: Record<string, ToolResourceConfig> = {
   },
 };
 
-export interface FargateForensicsStackProps extends cdk.StackProps {
+/** Task definition volume that holds the snapshot's filesystem */
+export const EVIDENCE_VOLUME = 'evidence';
+
+export interface FargateForensicsStackProps extends cdk.NestedStackProps {
   /** Project name for resource naming */
   projectName?: string;
   /** Environment name */
@@ -113,13 +116,13 @@ export interface FargateForensicsStackProps extends cdk.StackProps {
   evidenceBucket: s3.IBucket;
   /** Signatures bucket for rules/definitions */
   signaturesBucket: s3.IBucket;
-  /** KMS key for encryption (optional) */
-  kmsKey?: kms.IKey;
+  /** KMS key for encryption */
+  kmsKey: kms.IKey;
   /** Custom tool configurations (optional) */
   toolConfigs?: Record<string, Partial<ToolResourceConfig>>;
 }
 
-export class FargateForensicsStack extends cdk.Stack {
+export class FargateForensicsStack extends cdk.NestedStack {
   /** ECS Cluster for forensic tasks */
   public readonly cluster: ecs.Cluster;
 
@@ -131,6 +134,9 @@ export class FargateForensicsStack extends cdk.Stack {
 
   /** Task execution role (shared) */
   public readonly executionRole: iam.Role;
+
+  /** Role that ECS uses to manage the evidence volumes */
+  public readonly infrastructureRole: iam.Role;
 
   /** Log group for container logs */
   public readonly logGroup: logs.LogGroup;
@@ -169,6 +175,9 @@ export class FargateForensicsStack extends cdk.Stack {
 
     // Create shared execution role
     this.executionRole = this.createExecutionRole();
+
+    // Create the role ECS uses to turn snapshots into task volumes
+    this.infrastructureRole = this.createInfrastructureRole(props.kmsKey);
 
     // Create ECR repositories
     this.repositories = this.createRepositories();
@@ -225,6 +234,45 @@ export class FargateForensicsStack extends cdk.Stack {
   }
 
   /**
+   * Create the role ECS assumes to create, attach and delete evidence volumes
+   *
+   * Snapshots encrypted with another customer managed key also need that key's
+   * policy to allow this role.
+   */
+  private createInfrastructureRole(kmsKey: kms.IKey): iam.Role {
+    const role = new iam.Role(this, 'InfrastructureRole', {
+      roleName: `${this.projectName}-${this.envName}-ecs-infrastructure`,
+      assumedBy: new iam.ServicePrincipal('ecs.amazonaws.com'),
+      description: 'Lets ECS manage evidence volumes for forensic tasks',
+      managedPolicies: [
+        iam.ManagedPolicy.fromAwsManagedPolicyName(
+          'service-role/AmazonECSInfrastructureRolePolicyForVolumes'
+        ),
+      ],
+    });
+
+    role.addToPolicy(new iam.PolicyStatement({
+      sid: 'EncryptVolumes',
+      actions: [
+        'kms:DescribeKey',
+        'kms:GenerateDataKeyWithoutPlaintext',
+        'kms:ReEncryptFrom',
+        'kms:ReEncryptTo',
+      ],
+      resources: [kmsKey.keyArn],
+    }));
+
+    role.addToPolicy(new iam.PolicyStatement({
+      sid: 'AttachEncryptedVolumes',
+      actions: ['kms:CreateGrant'],
+      resources: [kmsKey.keyArn],
+      conditions: { Bool: { 'kms:GrantIsForAWSResource': 'true' } },
+    }));
+
+    return role;
+  }
+
+  /**
    * Create ECR repositories for each tool
    */
   private createRepositories(): Record<string, ecr.Repository> {
@@ -272,13 +320,8 @@ export class FargateForensicsStack extends cdk.Stack {
         memoryLimitMiB: config.baseMemoryMb,
         executionRole: this.executionRole,
         taskRole,
-        // Enable EFS/EBS volume mounting
-        volumes: [
-          {
-            name: 'evidence',
-            // EBS volume will be configured at runtime via Step Functions
-          },
-        ],
+        // The workflow supplies an EBS volume made from the snapshot (see EvidenceRunTask)
+        volumes: [{ name: EVIDENCE_VOLUME, configuredAtLaunch: true }],
       });
 
       // Add container definition
@@ -301,6 +344,8 @@ export class FargateForensicsStack extends cdk.Stack {
           MOUNT_PATH: '/mnt/evidence',
           OUTPUT_PATH: '/output',
           HEARTBEAT_INTERVAL_SECONDS: '30',
+          // Leaves 15 minutes of the task's time to start up and to upload results
+          SCAN_TIME_LIMIT_SECONDS: String((config.maxTimeoutMinutes - 15) * 60),
         },
         // Health check
         healthCheck: {
@@ -314,7 +359,7 @@ export class FargateForensicsStack extends cdk.Stack {
 
       // Mount evidence volume
       container.addMountPoints({
-        sourceVolume: 'evidence',
+        sourceVolume: EVIDENCE_VOLUME,
         containerPath: '/mnt/evidence',
         readOnly: true,
       });
@@ -340,64 +385,43 @@ export class FargateForensicsStack extends cdk.Stack {
       description: `Task role for ${tool} forensic container`,
     });
 
-    // S3: Write to evidence bucket
+    // S3: Write results. Files on the evidence disk could exploit a tool, which must not
+    // be able to replace what the other tools found. All cases share this role, so it can
+    // still replace what the same tool found in another case.
     role.addToPolicy(new iam.PolicyStatement({
       sid: 'EvidenceBucketWrite',
       effect: iam.Effect.ALLOW,
-      actions: [
-        's3:PutObject',
-        's3:PutObjectAcl',
-      ],
-      resources: [`${evidenceBucket.bucketArn}/*`],
+      actions: ['s3:PutObject'],
+      resources: [evidenceBucket.arnForObjects(`cases/*/${tool}/*`)],
     }));
 
-    // S3: Read from signatures bucket
-    role.addToPolicy(new iam.PolicyStatement({
-      sid: 'SignatureBucketRead',
-      effect: iam.Effect.ALLOW,
-      actions: [
-        's3:GetObject',
-        's3:ListBucket',
-      ],
-      resources: [
-        signaturesBucket.bucketArn,
-        `${signaturesBucket.bucketArn}/*`,
-      ],
-    }));
+    // S3: Read rules or virus definitions
+    if (tool === 'yara' || tool === 'clamav') {
+      role.addToPolicy(new iam.PolicyStatement({
+        sid: 'SignatureBucketRead',
+        effect: iam.Effect.ALLOW,
+        actions: [
+          's3:GetObject',
+          's3:ListBucket',
+        ],
+        resources: [
+          signaturesBucket.bucketArn,
+          `${signaturesBucket.bucketArn}/*`,
+        ],
+      }));
+    }
 
-    // CloudWatch Logs
-    role.addToPolicy(new iam.PolicyStatement({
-      sid: 'CloudWatchLogs',
-      effect: iam.Effect.ALLOW,
-      actions: [
-        'logs:CreateLogStream',
-        'logs:PutLogEvents',
-      ],
-      resources: [this.logGroup.logGroupArn],
-    }));
-
-    // EventBridge: Emit heartbeats
+    // EventBridge: Emit heartbeats, which go to the default bus (see EVENT_BUS_NAME in entrypoint.py)
     role.addToPolicy(new iam.PolicyStatement({
       sid: 'EventBridgeHeartbeat',
       effect: iam.Effect.ALLOW,
       actions: ['events:PutEvents'],
-      resources: ['*'],
+      resources: [this.formatArn({ service: 'events', resource: 'event-bus', resourceName: 'default' })],
       conditions: {
         StringEquals: {
           'events:source': 'snapshot-sleuth.forensics',
         },
       },
-    }));
-
-    // EBS: Describe volumes (for volume info)
-    role.addToPolicy(new iam.PolicyStatement({
-      sid: 'EBSDescribe',
-      effect: iam.Effect.ALLOW,
-      actions: [
-        'ec2:DescribeVolumes',
-        'ec2:DescribeSnapshots',
-      ],
-      resources: ['*'],
     }));
 
     // KMS: Decrypt if using customer-managed key
@@ -414,48 +438,5 @@ export class FargateForensicsStack extends cdk.Stack {
     }
 
     return role;
-  }
-
-  /**
-   * Calculate resource allocation for a tool based on snapshot size
-   */
-  public static calculateResources(
-    tool: string,
-    snapshotSizeGb: number,
-    configs: Record<string, ToolResourceConfig> = DEFAULT_TOOL_CONFIGS
-  ): { cpu: number; memoryMb: number; timeoutMinutes: number } {
-    const config = configs[tool];
-    if (!config) {
-      throw new Error(`Unknown tool: ${tool}`);
-    }
-
-    const scaleFactor = snapshotSizeGb / 100;
-
-    const cpu = Math.min(
-      config.baseCpu + Math.floor(config.cpuPer100Gb * scaleFactor),
-      config.maxCpu
-    );
-
-    const memoryMb = Math.min(
-      config.baseMemoryMb + Math.floor(config.memoryPer100Gb * scaleFactor),
-      config.maxMemoryMb
-    );
-
-    const timeoutMinutes = Math.min(
-      config.baseTimeoutMinutes + Math.floor(config.timeoutPerGbMinutes * snapshotSizeGb),
-      config.maxTimeoutMinutes
-    );
-
-    return { cpu, memoryMb, timeoutMinutes };
-  }
-
-  /**
-   * Get tool criticality (whether failure should abort workflow)
-   */
-  public static isToolCritical(
-    tool: string,
-    configs: Record<string, ToolResourceConfig> = DEFAULT_TOOL_CONFIGS
-  ): boolean {
-    return configs[tool]?.critical ?? true;
   }
 }
