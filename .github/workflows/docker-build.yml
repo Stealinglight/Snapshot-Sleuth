@@ -18,39 +18,43 @@ on:
         required: false
         type: boolean
         default: false
-      specific_tool:
-        description: 'Build specific tool (leave empty for all)'
-        required: false
-        type: choice
-        options:
-          - ''
-          - forensics-base
-          - yara
-          - clamav
-          - evidence-miner
-          - log2timeline
+
+# Images are pushed by one run at a time, in the order of the commits: every push moves `latest`,
+# which the tasks run. A manual run that does not push must not take the place of one that does.
+concurrency:
+  group: docker-build-${{ github.ref }}-${{ github.event_name == 'push' || github.event.inputs.push_to_ecr == 'true' }}
+  cancel-in-progress: false
 
 env:
   AWS_REGION: us-east-1
   PROJECT_NAME: snapshot-sleuth
 
 jobs:
+  # Lint, the tests and the scan of the repository. ci.yml also starts on its own, but a workflow cannot
+  # stop another one. Pull requests push nothing, so there its own run is enough.
+  checks:
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+      security-events: write # to upload the scan results
+
   build-base:
     name: Build forensics-base
     runs-on: ubuntu-latest
-    outputs:
-      base-image: ${{ steps.build.outputs.image }}
+    permissions:
+      contents: read
+      security-events: write # to upload the scan results
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Build base image
-        id: build
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: packages/lambda-py/forensics-base
           file: packages/lambda-py/forensics-base/Dockerfile
@@ -63,17 +67,18 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Export base image for dependent builds
+        shell: bash # with pipefail, so that a failed save is not hidden by gzip
         run: docker save forensics-base:latest | gzip > forensics-base.tar.gz
 
       - name: Upload base image artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: forensics-base-image
           path: forensics-base.tar.gz
           retention-days: 1
 
       - name: Scan base image for vulnerabilities
-        uses: aquasecurity/trivy-action@master
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ${{ env.PROJECT_NAME }}/forensics-base:${{ github.sha }}
           format: 'sarif'
@@ -81,7 +86,7 @@ jobs:
           severity: 'CRITICAL,HIGH'
 
       - name: Upload Trivy results
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         if: always()
         with:
           sarif_file: 'trivy-base-results.sarif'
@@ -94,18 +99,30 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tool: [yara, clamav, evidence-miner, log2timeline]
+        include:
+          - tool: yara
+            programs: '' # yara is a Python package here
+          - tool: clamav
+            programs: clamd clamscan
+          - tool: evidence-miner
+            programs: last
+          - tool: log2timeline
+            programs: log2timeline psort
+    permissions:
+      contents: read
+      security-events: write # to upload the scan results
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Download base image artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: forensics-base-image
 
       - name: Load base image
+        shell: bash # with pipefail, so that a damaged archive is not hidden
         run: gunzip -c forensics-base.tar.gz | docker load
 
       - name: Build tool image
@@ -115,8 +132,29 @@ jobs:
             -f packages/lambda-py/${{ matrix.tool }}-tool/Dockerfile \
             packages/lambda-py/${{ matrix.tool }}-tool
 
+      # An image can build although its tool cannot start. This has no evidence and no AWS to run
+      # the tool on, so it checks the parts: the entrypoint, the Python modules and the programs.
+      - name: Start the tool image once
+        env:
+          IMAGE: ${{ env.PROJECT_NAME }}/${{ matrix.tool }}:${{ github.sha }}
+          PROGRAMS: ${{ matrix.programs }}
+        run: |
+          if docker run --rm --network none "$IMAGE" > start.log; then
+            echo "The entrypoint did not notice that it was given no case"
+            exit 1
+          fi
+          cat start.log
+          grep -F "Required environment variable not set: CASE_ID" start.log
+
+          docker run --rm --network none --entrypoint python "$IMAGE" -c \
+            'import entrypoint, os; print(entrypoint.load_tool_class(os.environ["TOOL_NAME"]))'
+
+          for program in $PROGRAMS; do
+            docker run --rm --network none --entrypoint "$program" "$IMAGE" --version
+          done
+
       - name: Scan tool image for vulnerabilities
-        uses: aquasecurity/trivy-action@master
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ${{ env.PROJECT_NAME }}/${{ matrix.tool }}:${{ github.sha }}
           format: 'sarif'
@@ -124,7 +162,7 @@ jobs:
           severity: 'CRITICAL,HIGH'
 
       - name: Upload Trivy results
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         if: always()
         with:
           sarif_file: 'trivy-${{ matrix.tool }}-results.sarif'
@@ -133,16 +171,21 @@ jobs:
   push-to-ecr:
     name: Push to ECR
     runs-on: ubuntu-latest
-    needs: [build-base, build-tools]
+    needs: [checks, build-base, build-tools]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event.inputs.push_to_ecr == 'true')
+    # Asks for approval only if this environment has a required reviewer: see docs/deployment.md
     environment: production
+    permissions:
+      contents: read
 
+    # Builds everything again without the GitHub Actions cache. Any job on main can write to that
+    # cache, so a compromised action in one of them could put its own layers into these images.
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
@@ -150,13 +193,15 @@ jobs:
 
       - name: Login to Amazon ECR
         id: login-ecr
-        uses: aws-actions/amazon-ecr-login@v2
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2.2.1
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cache-binary: false
 
       - name: Build and push forensics-base
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: packages/lambda-py/forensics-base
           file: packages/lambda-py/forensics-base/Dockerfile
@@ -164,56 +209,54 @@ jobs:
           tags: |
             ${{ steps.login-ecr.outputs.registry }}/${{ env.PROJECT_NAME }}/forensics-base:${{ github.sha }}
             ${{ steps.login-ecr.outputs.registry }}/${{ env.PROJECT_NAME }}/forensics-base:latest
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
 
       - name: Build and push yara
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: packages/lambda-py/yara-tool
           file: packages/lambda-py/yara-tool/Dockerfile
           push: true
+          build-args: |
+            BASE_IMAGE=${{ steps.login-ecr.outputs.registry }}/${{ env.PROJECT_NAME }}/forensics-base:${{ github.sha }}
           tags: |
             ${{ steps.login-ecr.outputs.registry }}/${{ env.PROJECT_NAME }}/yara:${{ github.sha }}
             ${{ steps.login-ecr.outputs.registry }}/${{ env.PROJECT_NAME }}/yara:latest
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
 
       - name: Build and push clamav
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: packages/lambda-py/clamav-tool
           file: packages/lambda-py/clamav-tool/Dockerfile
           push: true
+          build-args: |
+            BASE_IMAGE=${{ steps.login-ecr.outputs.registry }}/${{ env.PROJECT_NAME }}/forensics-base:${{ github.sha }}
           tags: |
             ${{ steps.login-ecr.outputs.registry }}/${{ env.PROJECT_NAME }}/clamav:${{ github.sha }}
             ${{ steps.login-ecr.outputs.registry }}/${{ env.PROJECT_NAME }}/clamav:latest
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
 
       - name: Build and push evidence-miner
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: packages/lambda-py/evidence-miner-tool
           file: packages/lambda-py/evidence-miner-tool/Dockerfile
           push: true
+          build-args: |
+            BASE_IMAGE=${{ steps.login-ecr.outputs.registry }}/${{ env.PROJECT_NAME }}/forensics-base:${{ github.sha }}
           tags: |
             ${{ steps.login-ecr.outputs.registry }}/${{ env.PROJECT_NAME }}/evidence-miner:${{ github.sha }}
             ${{ steps.login-ecr.outputs.registry }}/${{ env.PROJECT_NAME }}/evidence-miner:latest
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
 
       - name: Build and push log2timeline
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: packages/lambda-py/log2timeline-tool
           file: packages/lambda-py/log2timeline-tool/Dockerfile
           push: true
+          build-args: |
+            BASE_IMAGE=${{ steps.login-ecr.outputs.registry }}/${{ env.PROJECT_NAME }}/forensics-base:${{ github.sha }}
           tags: |
             ${{ steps.login-ecr.outputs.registry }}/${{ env.PROJECT_NAME }}/log2timeline:${{ github.sha }}
             ${{ steps.login-ecr.outputs.registry }}/${{ env.PROJECT_NAME }}/log2timeline:latest
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
 
       - name: Summary
         env:
