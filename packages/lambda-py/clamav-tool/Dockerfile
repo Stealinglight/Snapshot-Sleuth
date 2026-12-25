@@ -1,7 +1,9 @@
 # ClamAV Tool Container
 # Extends forensics-base with ClamAV antivirus scanning
 
-FROM forensics-base:latest
+# Registry builds must pass the pushed base image; a bare name resolves to Docker Hub
+ARG BASE_IMAGE=forensics-base:latest
+FROM ${BASE_IMAGE}
 
 LABEL maintainer="Snapshot-Sleuth Team"
 LABEL description="ClamAV malware scanning container"
@@ -30,11 +32,12 @@ RUN echo "DatabaseDirectory /var/lib/clamav" > /etc/clamav/clamd.conf \
     && echo "LogTime yes" >> /etc/clamav/clamd.conf \
     && echo "MaxFileSize 100M" >> /etc/clamav/clamd.conf \
     && echo "MaxScanSize 500M" >> /etc/clamav/clamd.conf \
-    && echo "StreamMaxLength 100M" >> /etc/clamav/clamd.conf
+    && echo "StreamMaxLength 100M" >> /etc/clamav/clamd.conf \
+    && echo "AlertExceedsMax yes" >> /etc/clamav/clamd.conf
 
 # Install Python ClamAV bindings
 COPY requirements.txt /tmp/clamav-requirements.txt
-RUN pip install --no-cache-dir -r /tmp/clamav-requirements.txt
+RUN pip install --no-cache-dir --no-deps -r /tmp/clamav-requirements.txt && pip check
 
 # Copy tool implementation
 COPY tools/ /app/tools/
