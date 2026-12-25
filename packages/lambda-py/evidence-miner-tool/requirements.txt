@@ -1,11 +1,14 @@
 # XML parsing (safe)
-defusedxml>=0.7.1
+defusedxml==0.7.1
 
 # Windows event log parsing
-python-evtx>=0.7.4
+python-evtx==0.8.1
 
 # Timezone support
-pytz>=2024.1
+pytz==2026.6
 
 # For parsing various file formats
-python-dateutil>=2.8.2
+python-dateutil==4.0.0
+
+# Needed by the packages above
+hexdump==3.3
