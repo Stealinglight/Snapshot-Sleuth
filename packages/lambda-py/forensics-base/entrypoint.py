@@ -15,13 +15,21 @@ the TOOL_NAME environment variable.
 """
 
 import importlib
+import json
+import logging
 import os
 import sys
+import time
 import traceback
+import urllib.request
 from datetime import datetime, timezone
 from typing import Any, Optional
 
 import structlog
+
+# structlog hands its lines to the standard logging, which drops INFO unless told otherwise
+logging.basicConfig(format="%(message)s", stream=sys.stdout, level=logging.INFO)
+logging.getLogger("botocore").setLevel(logging.WARNING)  # Its INFO lines are not JSON
 
 # Configure structured logging
 structlog.configure(
@@ -75,6 +83,10 @@ class ToolConfig:
         self.event_bus_name = os.environ.get("EVENT_BUS_NAME", "default")
         self.signature_bucket = os.environ.get("SIGNATURE_BUCKET", "")
         self.signature_prefix = os.environ.get("SIGNATURE_PREFIX", "signatures/")
+
+        # When tools must stop and hand in what they have (as time.monotonic())
+        time_limit = float(os.environ.get("SCAN_TIME_LIMIT_SECONDS", "inf"))
+        self.scan_deadline = time.monotonic() + time_limit
 
         # Debug mode
         self.debug = os.environ.get("DEBUG", "false").lower() == "true"
@@ -141,6 +153,24 @@ def load_tool_class(tool_name: str) -> type:
     return getattr(module, class_name)
 
 
+def container_image() -> dict:
+    """
+    Ask ECS which image this container runs, for the metadata of the results.
+
+    A tag like "latest" moves on, so the digest ("image_id") is what identifies it later.
+    Both are None outside ECS.
+    """
+    container = {}
+    uri = os.environ.get("ECS_CONTAINER_METADATA_URI_V4")
+    if uri:
+        try:
+            with urllib.request.urlopen(uri, timeout=2) as response:
+                container = dict(json.load(response))
+        except Exception as e:
+            logger.warning("Could not read the container metadata", error=str(e))
+    return {"image": container.get("Image"), "image_id": container.get("ImageID")}
+
+
 def main() -> int:
     """
     Main entrypoint for forensic tool execution.
@@ -204,13 +234,14 @@ def main() -> int:
 
             # Execute tool
             result = tool.run()
+            result.metadata.update(container_image())
 
             # Upload results
             result_handler.upload_normalized_results(result)
 
             # Emit final heartbeat
             heartbeat.emit_final_heartbeat(
-                status="completed" if result.status == "success" else "partial",
+                status="completed" if result.status == "success" else result.status,
                 summary={
                     "findingsCount": len(result.findings),
                     "filesScanned": result.files_scanned,
@@ -232,7 +263,9 @@ def main() -> int:
             duration_seconds=duration,
         )
 
-        return 0 if result.status == "success" else 0  # Partial is still success
+        # Tools catch their own errors, so the workflow only learns of a failure here.
+        # Partial results are usable and are flagged by the aggregator.
+        return 1 if result.status == "failed" else 0
 
     except Exception as e:
         end_time = datetime.now(timezone.utc)

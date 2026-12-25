@@ -1,17 +1,32 @@
+# Exact versions for Linux and Python 3.11, including indirect dependencies. The images are
+# built without resolving dependencies, so a package that is missing here fails the build.
+# The tool images add their packages to this one and must keep these versions. To upgrade:
+#   uv pip compile --upgrade --python-version 3.11 --python-platform x86_64-manylinux_2_36 <file>
+
 # AWS SDK
-boto3>=1.34.0
-botocore>=1.34.0
+boto3==1.45.8
+botocore==1.45.8
 
 # Data processing
-defusedxml>=0.7.1  # Safe XML parsing
-python-dateutil>=2.8.2
-pytz>=2024.1
+defusedxml==0.7.1  # Safe XML parsing
+python-dateutil==4.0.0
+pytz==2026.6
 
 # Structured logging
-structlog>=24.1.0
+structlog==26.1.0
 
 # Result schemas
-pydantic>=2.5.0
+pydantic==2.14.4
 
 # Progress reporting
-tqdm>=4.66.0
+tqdm==4.70.2
+
+# Needed by the packages above
+annotated-types==0.8.0
+jmespath==1.1.0
+pydantic-core==2.50.5
+s3transfer==0.19.5
+typing-extensions==4.16.0
+typing-inspection==0.4.5
+tzdata==2026.6
+urllib3==2.8.1

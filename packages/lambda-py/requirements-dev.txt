@@ -1,0 +1,7 @@
+# Test dependencies. Tests fake AWS and need no credentials:
+#   python -m pip install -r requirements-dev.txt && python -m pytest tests/
+pytest>=8.0
+-r forensics-base/requirements.txt
+-r yara-tool/requirements.txt
+-r clamav-tool/requirements.txt
+pyyaml
