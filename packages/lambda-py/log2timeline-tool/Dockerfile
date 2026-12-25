@@ -1,7 +1,9 @@
 # Log2Timeline Tool Container
 # Extends forensics-base with Plaso timeline generation
 
-FROM forensics-base:latest
+# Registry builds must pass the pushed base image; a bare name resolves to Docker Hub
+ARG BASE_IMAGE=forensics-base:latest
+FROM ${BASE_IMAGE}
 
 LABEL maintainer="Snapshot-Sleuth Team"
 LABEL description="Log2Timeline/Plaso forensic timeline generation container"
@@ -71,7 +73,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Install Plaso and dependencies
 COPY requirements.txt /tmp/log2timeline-requirements.txt
-RUN pip install --no-cache-dir -r /tmp/log2timeline-requirements.txt
+# The pinned libraries build from source with pkg_resources, which setuptools 81 removed.
+# pip applies PIP_CONSTRAINT to the isolated build environments too.
+RUN printf 'setuptools==80.9.0\nwheel==0.48.0\n' > /tmp/build-constraints.txt \
+    && PIP_CONSTRAINT=/tmp/build-constraints.txt \
+       pip install --no-cache-dir --no-deps -r /tmp/log2timeline-requirements.txt \
+    && pip check
 
 # Copy tool implementation
 COPY tools/ /app/tools/
