@@ -9,6 +9,10 @@ description: Anonymized code examples demonstrating key patterns from the Snapsh
 
 This document contains anonymized code examples demonstrating key patterns from the Snapshot-Sleuth implementation.
 
+> **The code in this repository works differently.** An operator starts the workflow with a snapshot
+> ID, the tools run in Fargate tasks instead of EC2 instances, and the outcome is sent by email. The
+> source snapshot is not copied: keep the original until the case is closed.
+
 ## Example 1: CDK Construct Pattern (TypeScript)
 
 Reusable CDK construct for SQS queue with automatic dead-letter queue:
@@ -57,7 +61,7 @@ Orchestrating EC2-based forensic analysis with callback pattern:
 
 ```typescript
 import { Chain, StateMachine, TaskInput, JsonPath } from 'aws-cdk-lib/aws-stepfunctions';
-import { LambdaInvoke, CallAwsService } from 'aws-cdk-lib/aws-stepfunctions-tasks';
+import { LambdaInvoke } from 'aws-cdk-lib/aws-stepfunctions-tasks';
 import { IntegrationPattern } from 'aws-cdk-lib/aws-stepfunctions';
 
 // Validation step
@@ -66,25 +70,13 @@ const validateSnapshot = new LambdaInvoke(this, 'ValidateSnapshot', {
   outputPath: '$.Payload',
 });
 
-// Copy snapshot (AWS API call)
-const copySnapshot = new CallAwsService(this, 'CopySnapshot', {
-  service: 'ec2',
-  action: 'copySnapshot',
-  parameters: {
-    SourceSnapshotId: JsonPath.stringAt('$.snapshotId'),
-    SourceRegion: JsonPath.stringAt('$.sourceRegion'),
-    Encrypted: true,
-  },
-  iamResources: ['*'],
-});
-
 // Launch forensic EC2 with task token callback
 const launchForensicInstance = new LambdaInvoke(this, 'LaunchForensicEC2', {
   lambdaFunction: instanceLauncher,
   integrationPattern: IntegrationPattern.WAIT_FOR_TASK_TOKEN,
   payload: TaskInput.fromObject({
     taskToken: JsonPath.taskToken,
-    snapshotId: JsonPath.stringAt('$.copiedSnapshotId'),
+    snapshotId: JsonPath.stringAt('$.snapshotId'),
     caseId: JsonPath.stringAt('$.caseId'),
   }),
   timeout: Duration.hours(8),
@@ -92,9 +84,7 @@ const launchForensicInstance = new LambdaInvoke(this, 'LaunchForensicEC2', {
 
 // Define workflow chain
 const definition = validateSnapshot
-  .next(new Parallel(this, 'ParallelOps')
-    .branch(copySnapshot)
-    .branch(launchForensicInstance))
+  .next(launchForensicInstance)
   .next(notifyCompletion);
 
 new StateMachine(this, 'SnapshotAnalysisMachine', {

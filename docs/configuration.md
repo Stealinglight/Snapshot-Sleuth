@@ -2,7 +2,18 @@
 
 ## Environment Variables
 
-Snapshot Sleuth can be configured using environment variables or configuration files.
+The deployment reads `ENVIRONMENT`, `PROJECT_NAME` and `ALARM_EMAIL` from the environment or from
+`packages/cdk/.env`, and `AWS_REGION` only from the environment (see the
+[Deployment Guide](./deployment.md)). `ENVIRONMENT` and `PROJECT_NAME` name the stack: with other values than
+before, the deployment creates a second stack instead of
+[updating the one that you have](./deployment.md#updating-an-existing-deployment).
+
+The script that builds the tool images reads `PROJECT_NAME`, `AWS_REGION` and `AWS_ACCOUNT_ID`, but
+only from the environment. It pushes to the account in `AWS_ACCOUNT_ID`, so leave that unset to use
+the account of your credentials.
+
+Nothing reads the other settings on this page or a configuration file yet. They describe the
+planned configuration, and setting them changes nothing.
 
 ### Core Configuration
 
@@ -21,6 +32,8 @@ S3_BUCKET_PREFIX=snapshot-sleuth
 
 ### Adapter Configuration
 
+The analysis workflow does not use the adapters yet.
+
 #### GitHub Issues
 
 ```bash
@@ -37,6 +50,8 @@ SLACK_CHANNEL=#security-alerts
 ```
 
 #### Email Notifications
+
+Not implemented yet: configuring the email channel fails with an error.
 
 ```bash
 EMAIL_FROM=noreply@yourcompany.com
@@ -118,7 +133,7 @@ Create `config.json` in the project root:
       },
       {
         "channel": "EMAIL",
-        "enabled": true,
+        "enabled": false,
         "config": {
           "fromAddress": "noreply@yourcompany.com",
           "toAddresses": ["security@yourcompany.com"]
@@ -190,7 +205,7 @@ Create `config.json` in the project root:
 
 ## Validation
 
-Configuration is validated at startup using Zod schemas. Invalid configuration will cause the application to fail with descriptive error messages.
+`packages/shared` contains Zod schemas for the planned configuration. Nothing calls them yet.
 
 ## Security Best Practices
 

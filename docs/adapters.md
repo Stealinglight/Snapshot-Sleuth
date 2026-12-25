@@ -4,6 +4,9 @@
 
 The adapter layer provides a pluggable architecture for integrating with various external systems. This guide explains how to develop custom adapters.
 
+The analysis workflow does not use the adapters yet: it stores its results in S3 and sends its
+notifications through SNS.
+
 ## Architecture
 
 Adapters follow a simple interface pattern:
@@ -215,9 +218,9 @@ describe('CustomAdapter', () => {
 ## Examples
 
 See existing adapters for reference:
-- `GitHubCaseManagementAdapter` - Full-featured case management
+- `GitHubCaseManagementAdapter` - Case management (case summaries are not implemented yet)
 - `SlackNotificationAdapter` - Simple notification integration
-- `EmailNotificationAdapter` - AWS SES integration
+- `EmailNotificationAdapter` - Placeholder for AWS SES; not implemented, so every use throws an error
 
 ## Contributing
 

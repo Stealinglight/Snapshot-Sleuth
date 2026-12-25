@@ -11,6 +11,10 @@ permalink: /case-study/
 
 When a security incident strikes, time is the enemy. Every minute spent on manual forensic analysis is a minute an attacker could be deepening their foothold. For security teams handling cloud workloads, the challenge is amplified: how do you analyze potentially terabytes of disk data quickly, consistently, and without specialized forensic expertise?
 
+> **The code in this repository works differently.** An operator starts the workflow with a snapshot
+> ID, the tools run in Fargate tasks instead of EC2 instances, and the outcome is sent by email. The
+> source snapshot is not copied: keep the original until the case is closed.
+
 This is the story of **Snapshot-Sleuth**, a serverless forensic automation system that transforms EBS snapshot analysis from a manual, hours-long process into an automated workflow completing in minutes. Built on AWS serverless primitives and orchestrated through event-driven patterns, the system achieved a **71% reduction in processing time** while handling over 100 forensic analyses across 50+ security incidents.
 
 The architecture spans 16 CDK stacks, 30+ Lambda functions, and ~25,000 lines of code across TypeScript, Python, and React. More importantly, it demonstrates how thoughtful architectural decisions compound into measurable operational impact.
@@ -57,7 +61,6 @@ flowchart TB
     subgraph Orchestration["Serverless Orchestration"]
         E["Step Functions<br/>State Machine"]
         F["Validation<br/>Lambda"]
-        G["Copy Snapshot<br/>AWS API"]
     end
 
     subgraph ForensicAnalysis["Forensic Analysis (EC2)"]
@@ -85,9 +88,7 @@ flowchart TB
     C -->|"Queue Processing"| D
     D -->|"Invoke"| E
     E -->|"Validate"| F
-    F -->|"Parallel"| G
     F -->|"Launch"| H
-    G -->|"Snapshot Ready"| H
     H --> I
     I --> J
     I --> K
@@ -112,7 +113,7 @@ flowchart TB
 
     class A source
     class B,C,D event
-    class E,F,G orchestration
+    class E,F orchestration
     class H,I,J,K,L,M forensic
     class N,O storage
     class P,Q,R notify

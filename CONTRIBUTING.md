@@ -113,7 +113,7 @@ packages/
 ├── adapters/      # Integration adapters
 ├── cdk/           # Infrastructure as code
 ├── lambda-ts/     # TypeScript Lambda functions
-├── lambda-py/     # Python Lambda functions
+├── lambda-py/     # Forensic tools (container images, in Python)
 ├── frontend/      # React frontend
 └── demo/          # Demo environment
 ```
