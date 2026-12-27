@@ -1,5 +1,6 @@
 """ClamAV detections are tied to the right file, and gaps in the scan are reported."""
 
+import errno
 import hashlib
 import json
 import os
@@ -136,6 +137,39 @@ def test_a_file_over_the_limits_is_listed_as_not_scanned(scan, disk, aws, conten
     [entry] = json.loads(aws.uploads["cases/case-1/clamav/raw/not_scanned.json"])
     assert entry["file"] == "/big"
     assert reason in entry["reason"]
+
+
+def test_a_reset_after_the_reply_does_not_replace_the_reason(scan, disk, aws):
+    """Linux reports one after the reply, because clamd did not read the rest of the file."""
+
+    class ResetAtTheEnd:
+        def __init__(self, connection):
+            self._connection = connection
+
+        def __getattr__(self, name):
+            return getattr(self._connection, name)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            self._connection.close()
+
+        def recv(self, size):
+            if data := self._connection.recv(size):
+                return data
+            raise ConnectionResetError(errno.ECONNRESET, "Connection reset by peer")
+
+    def reset_connections(tool):
+        connect = tool._connect
+        tool._connect = lambda: ResetAtTheEnd(connect())
+
+    (disk / "big").write_bytes(b"x" * 1024 * 1024 * 3)
+    (disk / "implant").write_bytes(EICAR)
+    result = scan(reset_connections)
+    assert [f.file_path for f in result.findings] == ["/implant"]
+    [entry] = json.loads(aws.uploads["cases/case-1/clamav/raw/not_scanned.json"])
+    assert (entry["file"], entry["reason"]) == ("/big", "INSTREAM size limit exceeded. ERROR")
 
 
 def test_a_pipe_in_place_of_settings_is_listed_as_not_scanned(scan, disk, aws):

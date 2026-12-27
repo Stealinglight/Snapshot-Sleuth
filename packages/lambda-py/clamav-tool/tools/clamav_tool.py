@@ -18,6 +18,7 @@ import socket
 import struct
 import subprocess
 import time
+from contextlib import suppress
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -388,8 +389,9 @@ class ClamavTool:
                 pass  # clamd stops reading when the file is too large; the reply says so
 
             reply = b""
-            while data := connection.recv(4096):
-                reply += data
+            with suppress(ConnectionResetError):  # Linux reports this after the reply if clamd stopped reading
+                while data := connection.recv(4096):
+                    reply += data
 
         verdict = reply.rstrip(b"\0\n").decode(errors="replace")
         if verdict == "stream: OK":
