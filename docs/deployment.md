@@ -41,8 +41,8 @@ ALARM_EMAIL=security@yourcompany.com
 EOF
 ```
 
-`ALARM_EMAIL` receives a message for every case, and the alarm when the workflow fails. Without it
-nobody is told, and the CDK commands print a warning.
+`ALARM_EMAIL` receives a message for every case, and an alarm when the workflow fails or a message
+could not be sent. Without it nobody is told, and the CDK commands print a warning.
 
 The names of the stack and its resources contain `PROJECT_NAME` and `ENVIRONMENT`, but those of the
 image repositories contain only `PROJECT_NAME`. A further

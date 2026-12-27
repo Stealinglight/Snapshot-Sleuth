@@ -282,6 +282,9 @@ bucket, under `cases/<case ID>/`.
 1. Check that `ALARM_EMAIL` was set for the deployment. Without it the CDK commands warn that nobody
    receives the notifications.
 2. Open the confirmation link that AWS sent to that address. Nothing is delivered before.
+3. Look in CloudWatch for an alarm with `NotificationErrorsAlarm` in its name. It means that the
+   message of a case could not be sent, although the case itself may have completed. The logs of the
+   function `<project>-<environment>-send-notification` say why.
 
 ## Getting Help
 

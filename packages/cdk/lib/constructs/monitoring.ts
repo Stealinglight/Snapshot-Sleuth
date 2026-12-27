@@ -3,6 +3,7 @@
  */
 import * as cdk from 'aws-cdk-lib';
 import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
+import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as sns from 'aws-cdk-lib/aws-sns';
 import * as subscriptions from 'aws-cdk-lib/aws-sns-subscriptions';
 import * as logs from 'aws-cdk-lib/aws-logs';
@@ -131,9 +132,25 @@ Automated Cloud Forensics and Incident Response Dashboard`,
         evaluationPeriods: 1,
         alarmDescription,
       });
-      alarm.addAlarmAction({
-        bind: () => ({ alarmActionArn: this.alarmTopic.topicArn }),
-      });
+      this.notify(alarm);
     }
+  }
+
+  /**
+   * Raise an alarm when a notification could not be sent. The workflow goes on without it.
+   */
+  addNotificationAlarm(sendNotification: lambda.IFunction): void {
+    this.notify(new cloudwatch.Alarm(this, 'NotificationErrorsAlarm', {
+      metric: sendNotification.metricErrors({ statistic: 'Sum', period: cdk.Duration.minutes(5) }),
+      threshold: 1,
+      evaluationPeriods: 1,
+      alarmDescription: 'Alert when the notification of a case could not be sent',
+    }));
+  }
+
+  private notify(alarm: cloudwatch.Alarm): void {
+    alarm.addAlarmAction({
+      bind: () => ({ alarmActionArn: this.alarmTopic.topicArn }),
+    });
   }
 }

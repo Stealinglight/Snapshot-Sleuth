@@ -122,6 +122,7 @@ export class SnapshotSleuthStack extends cdk.Stack {
 
     // Add workflow metrics to dashboard
     this.monitoring.addWorkflowMetrics(this.stateMachine.stateMachineArn);
+    this.monitoring.addNotificationAlarm(lambdaFunctions.sendNotification);
 
     // Outputs
     new cdk.CfnOutput(this, 'StateMachineArn', {
@@ -409,7 +410,8 @@ export class SnapshotSleuthStack extends cdk.Stack {
     notifySummaryFailed.addCatch(failure, { resultPath: '$.notification' });
     aggregateResults.addCatch(notifySummaryFailed.next(failure), { resultPath: '$.aggregation' });
 
-    // The results are already stored, so an undelivered notification must not fail the case
+    // The results are already stored, so an undelivered notification must not fail the case.
+    // It raises an alarm of its own.
     sendNotification.addCatch(checkStatus, { resultPath: '$.notification' });
 
     // Nothing was analyzed, so there is no case. The state is the error here, and is used as a

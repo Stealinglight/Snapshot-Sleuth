@@ -53,6 +53,23 @@ test('a failed notification does not change the outcome of the case', () => {
   ]);
 });
 
+test('a notification that could not be sent raises an alarm', () => {
+  // The workflow goes on without it, so its own alarms stay silent
+  const [fn]: any[] = Object.entries(main.findResources('AWS::Lambda::Function')).find(([, f]: any) =>
+    f.Properties.FunctionName.endsWith('send-notification')
+  )!;
+  const [alarm]: any[] = Object.values(main.findResources('AWS::CloudWatch::Alarm')).filter(
+    (a: any) => a.Properties.MetricName === 'Errors'
+  );
+  expect(alarm.Properties).toMatchObject({
+    Namespace: 'AWS/Lambda',
+    Dimensions: [{ Name: 'FunctionName', Value: { Ref: fn } }],
+    Statistic: 'Sum',
+    Threshold: 1,
+    ComparisonOperator: 'GreaterThanOrEqualToThreshold',
+  });
+});
+
 test('an input that validation refuses is announced, with the reason, and the workflow fails', () => {
   // Without a result path the error replaces the input, which may not even be an object
   expect(asl.States.ValidateSnapshot.Catch).toEqual([{ ErrorEquals: ['States.ALL'], Next: 'NotifyRefused' }]);
@@ -76,12 +93,15 @@ test('the alarms and the dashboard only watch this workflow', () => {
   const [workflow] = Object.keys(main.findResources('AWS::StepFunctions::StateMachine'));
   const alarms: any[] = Object.values(main.findResources('AWS::CloudWatch::Alarm'));
   // A run that reaches the time limit of the workflow does not count as failed
-  expect(alarms.map((a) => a.Properties.MetricName).sort()).toEqual(['ExecutionsFailed', 'ExecutionsTimedOut']);
+  expect(alarms.map((a) => a.Properties.MetricName).sort()).toEqual([
+    'Errors', 'ExecutionsFailed', 'ExecutionsTimedOut',
+  ]);
   const [topic] = Object.keys(main.findResources('AWS::SNS::Topic'));
   for (const { Properties } of alarms) {
+    expect(Properties.AlarmActions).toEqual([{ Ref: topic }]);
+    if (Properties.MetricName === 'Errors') continue;
     // Without this dimension the metric counts every workflow in the account
     expect(Properties.Dimensions).toEqual([{ Name: 'StateMachineArn', Value: { Ref: workflow } }]);
-    expect(Properties.AlarmActions).toEqual([{ Ref: topic }]);
   }
 
   const [dashboard]: any[] = Object.values(main.findResources('AWS::CloudWatch::Dashboard'));
