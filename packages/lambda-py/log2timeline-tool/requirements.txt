@@ -49,7 +49,7 @@ pytsk3==20231007
 # Other packages Plaso imports, at the versions that extraction was run with
 bencode.py==4.0.0
 lz4==4.3.3
-opensearch-py==2.5.0
+opensearch-py==2.8.0
 psutil==5.9.8
 pyparsing==3.1.2
 pyzmq==26.0.0
@@ -60,14 +60,12 @@ yara-python==4.5.0
 # For timeline analysis
 pandas==3.1.2
 
-# JSON output handling
-orjson==3.13.0
-
 # Needed by the packages above
 async-timeout==5.0.1
 certifi==2026.11.20
 cffi==2.1.1
 charset-normalizer==3.5.3
+events==0.5
 flor==1.1.3
 future==1.0.0
 idna==3.22
@@ -78,6 +76,5 @@ pycparser==3.12
 pyyaml==6.0.5
 requests==2.34.2
 six==1.17.0
-urllib3==1.26.20
 xlsxwriter==3.3.7
 zstd==1.5.7.2

@@ -104,8 +104,7 @@ def test_a_package_without_a_pin_fails_the_build(dockerfile):
 def test_tool_images_keep_the_package_versions_of_the_base_image(tool):
     base = dict(pins("forensics-base/requirements.txt"))
     changed = {name for name, version in pins(f"{tool}-tool/requirements.txt") if base.get(name, version) != version}
-    # Plaso's version of opensearch-py does not support urllib3 2
-    assert changed == ({"urllib3"} if tool == "log2timeline" else set())
+    assert changed == set()
 
 
 @pytest.mark.parametrize("dockerfile", IMAGES)
