@@ -94,6 +94,32 @@ export const DEFAULT_RESOURCE_PROFILES: Record<ForensicToolName, ToolResourceCon
   },
 };
 
+/** Memory sizes in MB from `minGb` to `maxGb` */
+function memorySizes(minGb: number, maxGb: number, stepGb: number): number[] {
+  const sizes: number[] = [];
+  for (let gb = minGb; gb <= maxGb; gb += stepGb) {
+    sizes.push(gb * 1024);
+  }
+  return sizes;
+}
+
+/**
+ * Memory sizes in MB that Fargate accepts for each CPU size, in ascending order
+ * https://docs.aws.amazon.com/AmazonECS/latest/developerguide/fargate-tasks-services.html#fargate-tasks-size
+ */
+const FARGATE_MEMORY_MB: Record<number, number[]> = {
+  256: [512, 1024, 2048],
+  512: memorySizes(1, 4, 1),
+  1024: memorySizes(2, 8, 1),
+  2048: memorySizes(4, 16, 1),
+  4096: memorySizes(8, 30, 1),
+  8192: memorySizes(16, 60, 4),
+  16384: memorySizes(32, 120, 8),
+  32768: [60 * 1024, 120 * 1024, 244 * 1024],
+};
+
+const FARGATE_CPU_VALUES = Object.keys(FARGATE_MEMORY_MB).map(Number);
+
 /**
  * Calculated resource allocation for a specific task
  */
@@ -143,13 +169,14 @@ export function calculateResourceAllocation(
     config.maxTimeoutMinutes
   );
 
-  // Round CPU to valid Fargate values (256, 512, 1024, 2048, 4096, 8192, 16384)
-  const validCpuValues = [256, 512, 1024, 2048, 4096, 8192, 16384];
-  const roundedCpu = validCpuValues.find(v => v >= cpu) ?? validCpuValues[validCpuValues.length - 1];
+  // Take the smallest size with enough CPU that also offers enough memory
+  const validCpu =
+    FARGATE_CPU_VALUES.find(v => v >= cpu && adjustMemoryForCpu(v, memoryMb) >= memoryMb) ??
+    FARGATE_CPU_VALUES[FARGATE_CPU_VALUES.length - 1];
 
   return {
-    cpu: roundedCpu,
-    memoryMb,
+    cpu: validCpu,
+    memoryMb: adjustMemoryForCpu(validCpu, memoryMb),
     timeoutMinutes,
     timeoutSeconds: timeoutMinutes * 60,
   };
@@ -257,30 +284,14 @@ export function estimateTotalResources(
 }
 
 /**
- * Validate memory is appropriate for CPU allocation
- * Based on AWS Fargate task size combinations
+ * Check if Fargate accepts a combination of CPU and memory
  *
  * @param cpu - CPU units
  * @param memoryMb - Memory in MB
  * @returns Whether the combination is valid
  */
 export function isValidFargateTaskSize(cpu: number, memoryMb: number): boolean {
-  const validCombinations: Record<number, { min: number; max: number }> = {
-    256: { min: 512, max: 2048 },
-    512: { min: 1024, max: 4096 },
-    1024: { min: 2048, max: 8192 },
-    2048: { min: 4096, max: 16384 },
-    4096: { min: 8192, max: 30720 },
-    8192: { min: 16384, max: 61440 },
-    16384: { min: 32768, max: 122880 },
-  };
-
-  const limits = validCombinations[cpu];
-  if (!limits) {
-    return false;
-  }
-
-  return memoryMb >= limits.min && memoryMb <= limits.max;
+  return FARGATE_MEMORY_MB[cpu]?.includes(memoryMb) ?? false;
 }
 
 /**
@@ -288,23 +299,13 @@ export function isValidFargateTaskSize(cpu: number, memoryMb: number): boolean {
  *
  * @param cpu - CPU units
  * @param requestedMemoryMb - Requested memory in MB
- * @returns Valid memory allocation
+ * @returns The smallest valid memory that covers the request, or the maximum for this CPU
  */
 export function adjustMemoryForCpu(cpu: number, requestedMemoryMb: number): number {
-  const validCombinations: Record<number, { min: number; max: number }> = {
-    256: { min: 512, max: 2048 },
-    512: { min: 1024, max: 4096 },
-    1024: { min: 2048, max: 8192 },
-    2048: { min: 4096, max: 16384 },
-    4096: { min: 8192, max: 30720 },
-    8192: { min: 16384, max: 61440 },
-    16384: { min: 32768, max: 122880 },
-  };
-
-  const limits = validCombinations[cpu];
-  if (!limits) {
+  const sizes = FARGATE_MEMORY_MB[cpu];
+  if (!sizes) {
     throw new Error(`Invalid CPU value: ${cpu}`);
   }
 
-  return Math.max(limits.min, Math.min(requestedMemoryMb, limits.max));
+  return sizes.find(size => size >= requestedMemoryMb) ?? sizes[sizes.length - 1];
 }

@@ -155,18 +155,18 @@
             <div class="grid grid-cols-1 md:grid-cols-3 gap-6 text-left">
                 <div class="glass-panel p-6 rounded-xl hover:border-sleuth-primary/50 transition duration-300">
                     <div class="text-3xl mb-3">⚡</div>
-                    <h3 class="text-lg font-bold text-white mb-2">Event Driven</h3>
-                    <p class="text-sm text-gray-400">Triggers automatically via EventBridge when snapshots are created or flagged.</p>
+                    <h3 class="text-lg font-bold text-white mb-2">One Workflow</h3>
+                    <p class="text-sm text-gray-400">Start it with the ID of a snapshot. The snapshot is not copied: keep the original until the case is closed.</p>
                 </div>
                 <div class="glass-panel p-6 rounded-xl hover:border-sleuth-secondary/50 transition duration-300">
                     <div class="text-3xl mb-3">🔍</div>
                     <h3 class="text-lg font-bold text-white mb-2">Multi-Scanner</h3>
-                    <p class="text-sm text-gray-400">Runs ClamAV, YARA, and Evidence Miner in parallel Lambda environments.</p>
+                    <p class="text-sm text-gray-400">Runs ClamAV, YARA, Evidence Miner and Plaso in parallel Fargate tasks.</p>
                 </div>
                 <div class="glass-panel p-6 rounded-xl hover:border-sleuth-accent/50 transition duration-300">
                     <div class="text-3xl mb-3">🔌</div>
                     <h3 class="text-lg font-bold text-white mb-2">Adapter Pattern</h3>
-                    <p class="text-sm text-gray-400">Modular output system supporting Slack, GitHub Issues, and Email.</p>
+                    <p class="text-sm text-gray-400">Modules for Slack and GitHub Issues. The workflow does not use them yet.</p>
                 </div>
             </div>
         </section>
@@ -191,8 +191,8 @@
                     <div class="md:col-span-2 flex flex-col justify-center">
                         <div class="bg-sleuth-surface border border-sleuth-warning/50 p-4 rounded-lg text-center shadow-lg shadow-sleuth-warning/10">
                             <div class="text-2xl mb-2">📡</div>
-                            <div class="font-mono font-bold text-sleuth-warning text-sm">EventBridge</div>
-                            <div class="text-xs text-gray-400 mt-1">Snapshot Created</div>
+                            <div class="font-mono font-bold text-sleuth-warning text-sm">Analyst</div>
+                            <div class="text-xs text-gray-400 mt-1">Starts the workflow</div>
                         </div>
                         <div class="h-8 w-0.5 bg-gray-600 mx-auto md:hidden"></div> <!-- Mobile connector -->
                         <div class="hidden md:block w-full h-0.5 bg-gray-600 my-auto translate-x-2"></div> <!-- Desktop connector -->
@@ -226,7 +226,7 @@
                             <div class="w-8 h-8 bg-sleuth-accent/20 rounded flex items-center justify-center text-sleuth-accent font-bold text-xs">PY</div>
                             <div>
                                 <div class="font-bold text-sm">ClamAV Scanner</div>
-                                <div class="text-[10px] text-gray-400">lambda-py/clamav</div>
+                                <div class="text-[10px] text-gray-400">lambda-py/clamav-tool</div>
                             </div>
                         </div>
 
@@ -234,7 +234,7 @@
                             <div class="w-8 h-8 bg-sleuth-accent/20 rounded flex items-center justify-center text-sleuth-accent font-bold text-xs">PY</div>
                             <div>
                                 <div class="font-bold text-sm">YARA Scanner</div>
-                                <div class="text-[10px] text-gray-400">lambda-py/yara</div>
+                                <div class="text-[10px] text-gray-400">lambda-py/yara-tool</div>
                             </div>
                         </div>
 
@@ -242,27 +242,23 @@
                             <div class="w-8 h-8 bg-sleuth-accent/20 rounded flex items-center justify-center text-sleuth-accent font-bold text-xs">PY</div>
                             <div>
                                 <div class="font-bold text-sm">Evidence Miner</div>
-                                <div class="text-[10px] text-gray-400">lambda-py/miner</div>
+                                <div class="text-[10px] text-gray-400">lambda-py/evidence-miner-tool</div>
                             </div>
                         </div>
                     </div>
 
                     <!-- Output -->
                     <div class="md:col-span-3 flex flex-col justify-center pl-4 border-l border-gray-700 border-dashed">
-                        <h5 class="text-xs font-bold text-gray-500 uppercase tracking-widest mb-4">Adapters</h5>
+                        <h5 class="text-xs font-bold text-gray-500 uppercase tracking-widest mb-4">Output</h5>
                         
                         <div class="space-y-2">
                             <div class="flex items-center justify-between bg-black/40 p-2 rounded border border-gray-800">
-                                <span class="text-xs text-gray-300">Slack Webhook</span>
+                                <span class="text-xs text-gray-300">Evidence Bucket</span>
                                 <span class="w-2 h-2 bg-green-500 rounded-full"></span>
                             </div>
                             <div class="flex items-center justify-between bg-black/40 p-2 rounded border border-gray-800">
-                                <span class="text-xs text-gray-300">GitHub Issues</span>
+                                <span class="text-xs text-gray-300">Email (SNS)</span>
                                 <span class="w-2 h-2 bg-green-500 rounded-full"></span>
-                            </div>
-                            <div class="flex items-center justify-between bg-black/40 p-2 rounded border border-gray-800">
-                                <span class="text-xs text-gray-300">Frontend API</span>
-                                <span class="w-2 h-2 bg-blue-500 rounded-full"></span>
                             </div>
                         </div>
                     </div>
@@ -275,7 +271,7 @@
             <div>
                 <h2 class="text-3xl font-bold text-white mb-6">The Forensic Engine</h2>
                 <p class="text-gray-400 mb-8">
-                    Snapshot Sleuth leverages Python-based Lambda functions to perform rapid triage analysis. Each scanner runs in isolation, allowing for concurrent processing of evidence.
+                    Snapshot Sleuth runs its Python-based tools in containers on Fargate. Each scanner runs in isolation, allowing for concurrent processing of evidence.
                 </p>
 
                 <!-- Tool breakdown accordion style -->
@@ -287,10 +283,10 @@
                                     <span class="w-2 h-2 bg-sleuth-primary rounded-full mr-2"></span>
                                     YARA Scanner
                                 </h4>
-                                <span class="text-xs font-mono text-gray-500">yara_scanner.py</span>
+                                <span class="text-xs font-mono text-gray-500">yara_tool.py</span>
                             </div>
                             <p class="text-sm text-gray-400">
-                                Uses pattern matching to identify malware families, webshells, and suspicious strings within files. Compiles rules dynamically on cold start.
+                                Uses pattern matching to identify malware families, webshells, and suspicious strings within files. Downloads and compiles the rules at every start.
                             </p>
                         </div>
                     </div>
@@ -302,7 +298,7 @@
                                     <span class="w-2 h-2 bg-sleuth-secondary rounded-full mr-2"></span>
                                     ClamAV
                                 </h4>
-                                <span class="text-xs font-mono text-gray-500">clamav_scanner.py</span>
+                                <span class="text-xs font-mono text-gray-500">clamav_tool.py</span>
                             </div>
                             <p class="text-sm text-gray-400">
                                 Standard anti-virus signature scanning. Best for detecting known commodity malware and common attack tools left by adversaries.
@@ -317,10 +313,10 @@
                                     <span class="w-2 h-2 bg-sleuth-accent rounded-full mr-2"></span>
                                     Evidence Miner
                                 </h4>
-                                <span class="text-xs font-mono text-gray-500">evidence_miner.py</span>
+                                <span class="text-xs font-mono text-gray-500">evidence_miner_tool.py</span>
                             </div>
                             <p class="text-sm text-gray-400">
-                                Heuristic scanner looking for high-value artifacts: SSH keys, AWS credentials, bash history, and sensitive config files.
+                                Heuristic scanner looking for high-value artifacts: SSH keys, AWS credentials, scheduled jobs, login history, and sensitive config files.
                             </p>
                         </div>
                     </div>
@@ -348,28 +344,25 @@
                 <div class="w-full md:w-1/2">
                     <h2 class="text-3xl font-bold text-white mb-6">Extensible Adapters</h2>
                     <p class="text-gray-400 mb-6">
-                        The <code>packages/adapters</code> module implements a Factory Pattern, allowing you to easily swap or chain notification providers without changing the core logic.
+                        The <code>packages/adapters</code> module implements a Factory Pattern, which creates a client for each provider. The workflow does not use it yet.
                     </p>
                     <div class="code-block shadow-xl">
-<span class="text-purple-400">import</span> { AdapterFactory } <span class="text-purple-400">from</span> <span class="text-green-400">'./factory'</span>;
+<span class="text-purple-400">import</span> { AdapterFactory } <span class="text-purple-400">from</span> <span class="text-green-400">'@snapshot-sleuth/adapters'</span>;
+<span class="text-purple-400">import</span> { NotificationChannel, NotificationPriority } <span class="text-purple-400">from</span> <span class="text-green-400">'@snapshot-sleuth/shared'</span>;
 
-<span class="text-gray-500">// Initialize adapters based on config</span>
-<span class="text-purple-400">const</span> adapters = AdapterFactory.<span class="text-blue-400">createAdapters</span>([
-    <span class="text-green-400">'SLACK'</span>,
-    <span class="text-green-400">'GITHUB'</span>,
-    <span class="text-green-400">'EMAIL'</span>
-]);
-
-<span class="text-gray-500">// Broadcast findings to all channels</span>
-<span class="text-purple-400">await</span> Promise.<span class="text-blue-400">all</span>(
-    adapters.<span class="text-blue-400">map</span>(adapter => 
-        adapter.<span class="text-blue-400">sendNotification</span>({
-            title: <span class="text-green-400">`Case #${caseId} Analysis Complete`</span>,
-            severity: <span class="text-green-400">'HIGH'</span>,
-            findings: scanResults
-        })
-    )
+<span class="text-purple-400">const</span> slack = AdapterFactory.<span class="text-blue-400">createNotificationAdapter</span>(
+    NotificationChannel.SLACK,
+    { webhookUrl }
 );
+
+<span class="text-purple-400">await</span> slack.<span class="text-blue-400">send</span>({
+    channel: NotificationChannel.SLACK,
+    priority: NotificationPriority.HIGH,
+    subject: <span class="text-green-400">`Case ${caseId}: analysis complete`</span>,
+    message: summaryUri,
+    caseId,
+    metadata: {}
+});
                     </div>
                 </div>
 
@@ -389,20 +382,20 @@
 
                             <div class="relative">
                                 <div class="absolute -left-[2.15rem] top-1 w-4 h-4 rounded-full bg-sleuth-bg border-2 border-sleuth-secondary"></div>
-                                <h4 class="font-bold text-white text-sm">Triage Ticket</h4>
-                                <p class="text-xs text-gray-400">GitHub Issue #42 created automatically labeled "Incident".</p>
+                                <h4 class="font-bold text-white text-sm">Case Summary</h4>
+                                <p class="text-xs text-gray-400">The findings of all tools are combined in summary.json in the evidence bucket.</p>
                             </div>
 
                             <div class="relative">
                                 <div class="absolute -left-[2.15rem] top-1 w-4 h-4 rounded-full bg-sleuth-bg border-2 border-sleuth-accent"></div>
                                 <h4 class="font-bold text-white text-sm">Alerting</h4>
-                                <p class="text-xs text-gray-400">Slack message sent to #sec-ops with link to dashboard.</p>
+                                <p class="text-xs text-gray-400">An email names the case, its status and the address of the summary.</p>
                             </div>
 
                             <div class="relative">
                                 <div class="absolute -left-[2.15rem] top-1 w-4 h-4 rounded-full bg-sleuth-surface"></div>
-                                <h4 class="font-bold text-white text-sm">Remediation</h4>
-                                <p class="text-xs text-gray-400">Analyst reviews findings in Frontend Dashboard.</p>
+                                <h4 class="font-bold text-white text-sm">Review</h4>
+                                <p class="text-xs text-gray-400">An analyst reads the summary and the results of the tools in the evidence bucket.</p>
                             </div>
 
                         </div>

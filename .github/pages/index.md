@@ -12,6 +12,10 @@ title: Home
 
 Snapshot-Sleuth is a production-grade automated forensic analysis system for AWS EBS snapshots. It transforms incident response from hours of manual work into minutes of automated processing using event-driven serverless architecture.
 
+> **The code in this repository works differently.** An operator starts the workflow with a snapshot
+> ID, the tools run in Fargate tasks instead of EC2 instances, and the outcome is sent by email. The
+> source snapshot is not copied: keep the original until the case is closed.
+
 <div class="metrics-grid">
   <div class="metric">
     <span class="metric-value">71%</span>

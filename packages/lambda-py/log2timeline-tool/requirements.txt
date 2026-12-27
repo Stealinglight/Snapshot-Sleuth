@@ -1,15 +1,80 @@
-# Plaso - Log2Timeline Python implementation
-plaso>=20240308
+# Plaso - Log2Timeline Python implementation.
+# A Plaso release only works with format libraries from around the same date (for
+# example, 20240308 fails to read its own storage file with acstore 20240407), so
+# upgrade this whole set together and run a real extraction afterwards.
+acstore==20240128
+artifacts==20230928
+dfdatetime==20240330
+dfvfs==20240115
+dfwinreg==20240229
+dtfabric==20230520
+libbde-python==20240223
+libcaes-python==20240413
+libcreg-python==20240303
+libesedb-python==20240202
+libevt-python==20240203
+libevtx-python==20240204
+libewf-python==20231119
+libfcrypto-python==20240414
+libfsapfs-python==20240218
+libfsext-python==20240301
+libfsfat-python==20240220
+libfshfs-python==20240221
+libfsntfs-python==20240119
+libfsxfs-python==20240222
+libfvde-python==20240113
+libfwnt-python==20240415
+libfwsi-python==20240315
+liblnk-python==20240120
+libluksde-python==20240114
+libmodi-python==20240305
+libmsiecf-python==20240209
+libolecf-python==20240212
+libphdi-python==20240307
+libqcow-python==20240308
+libregf-python==20240303
+libscca-python==20240215
+libsigscan-python==20240219
+libsmdev-python==20240309
+libsmraw-python==20240310
+libvhdi-python==20240303
+libvmdk-python==20240303
+libvsapm-python==20240226
+libvsgpt-python==20240228
+libvshadow-python==20240229
+libvslvm-python==20240301
+plaso==20240308
+pytsk3==20231007
 
-# dfVFS - Digital Forensics Virtual File System
-dfvfs>=20240309
-
-# Additional parsers
-artifacts>=20240309
-dfdatetime>=20240310
+# Other packages Plaso imports, at the versions that extraction was run with
+bencode.py==4.0.0
+lz4==4.3.3
+opensearch-py==2.8.0
+psutil==5.9.8
+pyparsing==3.1.2
+pyzmq==26.0.0
+redis==5.0.3
+xattr==1.1.0
+yara-python==4.5.0
 
 # For timeline analysis
-pandas>=2.0.0
+pandas==3.1.2
 
-# JSON output handling
-orjson>=3.9.0
+# Needed by the packages above
+async-timeout==5.0.1
+certifi==2026.11.20
+cffi==2.1.1
+charset-normalizer==3.5.3
+events==0.5
+flor==1.1.3
+future==1.0.0
+idna==3.22
+numpy==2.4.6
+pefile==2024.8.26
+pip==26.3.1
+pycparser==3.12
+pyyaml==6.0.5
+requests==2.34.2
+six==1.17.0
+xlsxwriter==3.3.7
+zstd==1.5.7.2

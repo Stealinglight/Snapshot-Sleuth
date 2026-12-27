@@ -272,7 +272,7 @@ class HeartbeatEmitter:
             "status": status,
             "progress": {
                 "percentComplete": 100.0 if status == "completed" else self._progress.percent_complete,
-                "currentPhase": "completed" if status == "completed" else "failed",
+                "currentPhase": status if status in ("completed", "partial") else "failed",
                 "findingsCount": self._progress.findings_count,
                 "errorsCount": self._progress.errors_count,
             },

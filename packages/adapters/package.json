@@ -6,9 +6,9 @@
   "types": "dist/index.d.ts",
   "scripts": {
     "build": "tsc",
-    "clean": "rm -rf dist",
+    "clean": "rm -rf dist tsconfig.tsbuildinfo",
     "lint": "eslint src --ext .ts",
-    "test": "jest"
+    "test": "bun test"
   },
   "dependencies": {
     "@snapshot-sleuth/shared": "workspace:*",

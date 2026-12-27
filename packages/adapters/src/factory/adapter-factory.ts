@@ -11,7 +11,6 @@ import {
   GitHubCaseManagementAdapter,
   GitHubTicketingAdapter,
   SlackNotificationAdapter,
-  EmailNotificationAdapter,
 } from '../providers';
 
 export class AdapterFactory {
@@ -66,7 +65,7 @@ export class AdapterFactory {
       case NotificationChannel.SLACK:
         return new SlackNotificationAdapter(config as any);
       case NotificationChannel.EMAIL:
-        return new EmailNotificationAdapter(config as any);
+        throw new Error('Email notification adapter not yet implemented');
       case NotificationChannel.WEBHOOK:
         throw new Error('Webhook notification adapter not yet implemented');
       default:

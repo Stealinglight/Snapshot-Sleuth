@@ -1,11 +1,14 @@
 /**
  * Dashboard page
  */
+import NoData from '../components/NoData';
+
 export default function DashboardPage() {
   return (
     <div>
       <h1>Forensic Dashboard</h1>
       <div style={{ marginTop: '2rem' }}>
+        <NoData />
         <div
           style={{
             display: 'grid',
@@ -22,7 +25,7 @@ export default function DashboardPage() {
             }}
           >
             <h3>Active Cases</h3>
-            <p style={{ fontSize: '2rem', margin: '0.5rem 0' }}>0</p>
+            <p style={{ fontSize: '2rem', margin: '0.5rem 0' }}>Not available</p>
           </div>
           <div
             style={{
@@ -33,7 +36,7 @@ export default function DashboardPage() {
             }}
           >
             <h3>Critical Findings</h3>
-            <p style={{ fontSize: '2rem', margin: '0.5rem 0' }}>0</p>
+            <p style={{ fontSize: '2rem', margin: '0.5rem 0' }}>Not available</p>
           </div>
           <div
             style={{
@@ -44,7 +47,7 @@ export default function DashboardPage() {
             }}
           >
             <h3>Running Workflows</h3>
-            <p style={{ fontSize: '2rem', margin: '0.5rem 0' }}>0</p>
+            <p style={{ fontSize: '2rem', margin: '0.5rem 0' }}>Not available</p>
           </div>
         </div>
       </div>

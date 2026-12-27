@@ -9,7 +9,7 @@ import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import { Construct } from 'constructs';
 
-export interface ForensicsVpcStackProps extends cdk.StackProps {
+export interface ForensicsVpcStackProps extends cdk.NestedStackProps {
   /**
    * Project name for resource naming
    */
@@ -33,7 +33,7 @@ export interface ForensicsVpcStackProps extends cdk.StackProps {
   maxAzs?: number;
 }
 
-export class ForensicsVpcStack extends cdk.Stack {
+export class ForensicsVpcStack extends cdk.NestedStack {
   /**
    * The VPC for Fargate forensic tasks
    */
@@ -114,6 +114,15 @@ export class ForensicsVpcStack extends cdk.Stack {
       'Allow HTTPS to VPC endpoints'
     );
 
+    // Gateway endpoints (S3, DynamoDB) are routes to public service addresses, so a
+    // security group reference cannot match them. The subnets have no other route out,
+    // and the endpoint policies below limit what can be reached.
+    this.forensicsSecurityGroup.addEgressRule(
+      ec2.Peer.anyIpv4(),
+      ec2.Port.tcp(443),
+      'Allow HTTPS to gateway endpoints'
+    );
+
     // Create VPC endpoints for AWS services needed by Fargate tasks
     this.createVpcEndpoints(projectName, environment);
 
@@ -176,149 +185,68 @@ export class ForensicsVpcStack extends cdk.Stack {
       // EC2 for EBS volume attachment operations
       { service: ec2.InterfaceVpcEndpointAwsService.EC2, name: 'ec2' },
 
-      // Secrets Manager (optional - for future credential storage)
-      { service: ec2.InterfaceVpcEndpointAwsService.SECRETS_MANAGER, name: 'secretsmanager' },
-
       // KMS for encryption operations
       { service: ec2.InterfaceVpcEndpointAwsService.KMS, name: 'kms' },
-
-      // Step Functions for task tokens (if using callback pattern)
-      { service: ec2.InterfaceVpcEndpointAwsService.STEP_FUNCTIONS, name: 'states' },
     ];
 
     for (const endpoint of interfaceEndpoints) {
-      new ec2.InterfaceVpcEndpoint(this, `Endpoint-${endpoint.name}`, {
+      const interfaceEndpoint = new ec2.InterfaceVpcEndpoint(this, `Endpoint-${endpoint.name}`, {
         vpc: this.vpc,
         service: endpoint.service,
         securityGroups: [this.endpointSecurityGroup],
+        // By default, the CDK also lets in every address of the VPC
+        open: false,
         subnets: { subnets: this.privateSubnets },
         privateDnsEnabled: true,
       });
+
+      // Without this, an exploited tool could send evidence to another account with that
+      // account's credentials. That is still possible through EventBridge, for which AWS
+      // documents no endpoint policies.
+      if (endpoint.service !== ec2.InterfaceVpcEndpointAwsService.EVENTBRIDGE) {
+        interfaceEndpoint.addToPolicy(new iam.PolicyStatement({
+          sid: 'OwnPrincipalsOnly',
+          principals: [new iam.AnyPrincipal()],
+          actions: ['*'],
+          resources: ['*'],
+          conditions: { StringEquals: { 'aws:PrincipalAccount': this.account } },
+        }));
+      }
     }
 
     // Gateway endpoints (free, no PrivateLink charges)
     // S3 Gateway endpoint for evidence bucket and signature access
-    new ec2.GatewayVpcEndpoint(this, 'Endpoint-s3', {
+    const s3Endpoint = new ec2.GatewayVpcEndpoint(this, 'Endpoint-s3', {
       vpc: this.vpc,
       service: ec2.GatewayVpcEndpointAwsService.S3,
       subnets: [{ subnets: this.privateSubnets }],
     });
 
     // DynamoDB Gateway endpoint (if needed for future state tracking)
-    new ec2.GatewayVpcEndpoint(this, 'Endpoint-dynamodb', {
+    const dynamoEndpoint = new ec2.GatewayVpcEndpoint(this, 'Endpoint-dynamodb', {
       vpc: this.vpc,
       service: ec2.GatewayVpcEndpointAwsService.DYNAMODB,
       subnets: [{ subnets: this.privateSubnets }],
     });
-  }
 
-  /**
-   * Create IAM role for Fargate forensic tasks with least privilege
-   */
-  public createForensicsTaskRole(
-    id: string,
-    toolName: string,
-    evidenceBucketArn: string,
-    signatureBucketArn: string,
-    kmsKeyArn?: string
-  ): iam.Role {
-    const role = new iam.Role(this, id, {
-      roleName: `${this.node.tryGetContext('projectName') ?? 'snapshot-sleuth'}-${toolName}-task-role`,
-      assumedBy: new iam.ServicePrincipal('ecs-tasks.amazonaws.com'),
-      description: `Task role for ${toolName} Fargate forensic task`,
-    });
-
-    // S3 permissions for evidence bucket (write results)
-    role.addToPolicy(new iam.PolicyStatement({
-      sid: 'EvidenceBucketWrite',
-      effect: iam.Effect.ALLOW,
-      actions: [
-        's3:PutObject',
-        's3:PutObjectAcl',
-      ],
-      resources: [`${evidenceBucketArn}/*`],
-    }));
-
-    // S3 permissions for signature bucket (read signatures)
-    role.addToPolicy(new iam.PolicyStatement({
-      sid: 'SignatureBucketRead',
-      effect: iam.Effect.ALLOW,
-      actions: [
-        's3:GetObject',
-        's3:ListBucket',
-      ],
-      resources: [
-        signatureBucketArn,
-        `${signatureBucketArn}/*`,
-      ],
-    }));
-
-    // CloudWatch Logs permissions
-    role.addToPolicy(new iam.PolicyStatement({
-      sid: 'CloudWatchLogs',
-      effect: iam.Effect.ALLOW,
-      actions: [
-        'logs:CreateLogStream',
-        'logs:PutLogEvents',
-      ],
-      resources: ['*'],
-    }));
-
-    // EventBridge permissions for heartbeat
-    role.addToPolicy(new iam.PolicyStatement({
-      sid: 'EventBridgeHeartbeat',
-      effect: iam.Effect.ALLOW,
-      actions: [
-        'events:PutEvents',
-      ],
-      resources: ['*'],
-      conditions: {
-        StringEquals: {
-          'events:source': 'snapshot-sleuth.forensics',
-        },
-      },
-    }));
-
-    // EBS permissions for volume access (read-only)
-    role.addToPolicy(new iam.PolicyStatement({
-      sid: 'EBSReadOnly',
-      effect: iam.Effect.ALLOW,
-      actions: [
-        'ec2:DescribeVolumes',
-        'ec2:DescribeSnapshots',
-      ],
-      resources: ['*'],
-    }));
-
-    // KMS permissions if using customer-managed key
-    if (kmsKeyArn) {
-      role.addToPolicy(new iam.PolicyStatement({
-        sid: 'KMSDecrypt',
-        effect: iam.Effect.ALLOW,
-        actions: [
-          'kms:Decrypt',
-          'kms:GenerateDataKey',
-        ],
-        resources: [kmsKeyArn],
+    // Without this, an exploited tool could write evidence to another account's bucket
+    // or table with its own credentials.
+    for (const [endpoint, action] of [[s3Endpoint, 's3:*'], [dynamoEndpoint, 'dynamodb:*']] as const) {
+      endpoint.addToPolicy(new iam.PolicyStatement({
+        sid: 'OwnAccountOnly',
+        principals: [new iam.AnyPrincipal()],
+        actions: [action],
+        resources: ['*'],
+        conditions: { StringEquals: { 'aws:ResourceAccount': this.account } },
       }));
     }
 
-    return role;
-  }
-
-  /**
-   * Create ECS task execution role with permissions to pull images and write logs
-   */
-  public createTaskExecutionRole(id: string): iam.Role {
-    const role = new iam.Role(this, id, {
-      roleName: `${this.node.tryGetContext('projectName') ?? 'snapshot-sleuth'}-task-execution-role`,
-      assumedBy: new iam.ServicePrincipal('ecs-tasks.amazonaws.com'),
-      description: 'Task execution role for Fargate forensic tasks',
-      managedPolicies: [
-        iam.ManagedPolicy.fromAwsManagedPolicyName('service-role/AmazonECSTaskExecutionRolePolicy'),
-      ],
-    });
-
-    return role;
+    // ECR stores image layers in a bucket owned by AWS
+    s3Endpoint.addToPolicy(new iam.PolicyStatement({
+      sid: 'EcrImageLayers',
+      principals: [new iam.AnyPrincipal()],
+      actions: ['s3:GetObject'],
+      resources: [`arn:${this.partition}:s3:::prod-${this.region}-starport-layer-bucket/*`],
+    }));
   }
 }

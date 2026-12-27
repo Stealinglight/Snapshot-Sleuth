@@ -1,5 +1,5 @@
 # YARA Python bindings
-yara-python>=4.5.0
+yara-python==4.5.4
 
 # For file type detection
-python-magic>=0.4.27
+python-magic==0.4.27

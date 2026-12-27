@@ -1,10 +1,8 @@
 {
   "name": "@snapshot-sleuth/lambda-py",
   "version": "1.0.0",
-  "description": "Python Lambda functions for forensic tool execution",
+  "description": "Forensic tools that run as Fargate tasks",
   "scripts": {
-    "clean": "rm -rf dist",
-    "package": "python3 -m pip install -r requirements.txt -t dist/",
-    "build": "npm run package"
+    "clean": "rm -rf dist"
   }
 }

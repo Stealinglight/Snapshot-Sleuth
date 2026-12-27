@@ -1,46 +1,39 @@
-# Python Lambda Functions
+# Forensic Tools
 
-This package contains Python Lambda functions for executing forensic tools.
+The container images of the forensic tools, which run as Fargate tasks. The stack in `packages/cdk`
+creates the tasks, and [what the tools examine](../../docs/architecture.md#what-the-tools-examine)
+describes the results.
 
 ## Structure
 
 ```
-handlers/
-├── yara_scanner.py        # YARA rule-based scanning
-├── clamav_scanner.py      # ClamAV malware scanning
-├── wolverine_scanner.py   # Wolverine artifact extraction
-└── log2timeline.py        # Timeline generation
+forensics-base/        # Image that the others are built on: entrypoint, reading and uploading
+yara-tool/             # YARA rules
+clamav-tool/           # ClamAV malware scan
+evidence-miner-tool/   # Logins, accounts, services, scheduled tasks and settings
+log2timeline-tool/     # Timeline of the logs, with Plaso
+tests/                 # Tests of all of them
 ```
 
-## Requirements
-
-- Python 3.11+
-- boto3 (AWS SDK)
-- yara-python
-- ClamAV
-- Additional forensic tools
+Each tool has its own `Dockerfile` and `requirements.txt`.
 
 ## Building
 
+`bun run build` does not build the images. With Docker, run
+[build-forensics-images.sh](../../scripts/build-forensics-images.sh) from the root of the repository:
+
 ```bash
-bun run build
+DOCKER_DEFAULT_PLATFORM=linux/amd64 ./scripts/build-forensics-images.sh
 ```
 
-This will:
-1. Install Python dependencies to `dist/`
-2. Package handler code
-3. Create deployment artifacts
-
-## Deployment
-
-Lambda functions are deployed via CDK stack in `packages/cdk`.
+The script asks AWS for the number of your account. Without AWS credentials, add `--account 000000000000`: only
+`--push` needs the real one.
 
 ## Testing
 
+With Python 3.11, as in the images:
+
 ```bash
+python -m pip install -r requirements-dev.txt
 python -m pytest tests/
 ```
-
-## Note
-
-Some forensic tools require custom Lambda layers or container images due to size constraints.

@@ -14,9 +14,14 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as kms from 'aws-cdk-lib/aws-kms';
 import * as cloudtrail from 'aws-cdk-lib/aws-cloudtrail';
 import { Construct } from 'constructs';
-import { StorageConstruct, MonitoringConstruct } from '../constructs';
-import { FargateForensicsStack, DEFAULT_TOOL_CONFIGS } from './fargate-forensics-stack';
+import { StorageConstruct, MonitoringConstruct, EvidenceRunTask } from '../constructs';
+import { FargateForensicsStack, DEFAULT_TOOL_CONFIGS, EVIDENCE_VOLUME } from './fargate-forensics-stack';
 import { ForensicsVpcStack } from './forensics-vpc-stack';
+
+/** Limit for the whole workflow */
+const WORKFLOW_LIMIT_HOURS = 6;
+/** Time for all attempts of one tool; the rest is for the other steps and retry delays */
+const TOOL_ATTEMPTS_MINUTES = 330;
 
 export interface SnapshotSleuthStackProps extends cdk.StackProps {
   /**
@@ -65,7 +70,7 @@ export class SnapshotSleuthStack extends cdk.Stack {
     });
 
     // Enable CloudTrail
-    new cloudtrail.Trail(this, 'AuditTrail', {
+    const auditTrail = new cloudtrail.Trail(this, 'AuditTrail', {
       trailName: `${projectName}-${environment}`,
       bucket: this.storage.logsBucket,
       isMultiRegionTrail: true,
@@ -74,6 +79,13 @@ export class SnapshotSleuthStack extends cdk.Stack {
       sendToCloudWatchLogs: true,
       cloudWatchLogGroup: this.monitoring.logGroup,
     });
+
+    // Object access is not part of the management events. The signatures count as well,
+    // because they decide what the tools detect.
+    auditTrail.addS3EventSelector(
+      [{ bucket: this.storage.evidenceBucket }, { bucket: this.storage.signaturesBucket }],
+      { readWriteType: cloudtrail.ReadWriteType.ALL, includeManagementEvents: false }
+    );
 
     // Create or use VPC stack
     const vpcStack = props?.vpcStack ?? new ForensicsVpcStack(this, 'VpcStack', {
@@ -104,11 +116,13 @@ export class SnapshotSleuthStack extends cdk.Stack {
       this.monitoring,
       fargateStack,
       vpcStack,
+      encryptionKey,
       lambdaFunctions
     );
 
     // Add workflow metrics to dashboard
     this.monitoring.addWorkflowMetrics(this.stateMachine.stateMachineArn);
+    this.monitoring.addNotificationAlarm(lambdaFunctions.sendNotification);
 
     // Outputs
     new cdk.CfnOutput(this, 'StateMachineArn', {
@@ -138,17 +152,15 @@ export class SnapshotSleuthStack extends cdk.Stack {
   private createLambdaFunctions(
     projectName: string,
     environment: string,
-    kmsKey: kms.Key
+    encryptionKey: kms.IKey
   ): {
     validateSnapshot: lambda.Function;
     aggregateResults: lambda.Function;
     sendNotification: lambda.Function;
-    createVolume: lambda.Function;
-    deleteVolume: lambda.Function;
   } {
     // Common Lambda configuration
     const commonProps = {
-      runtime: lambda.Runtime.NODEJS_18_X,
+      runtime: lambda.Runtime.NODEJS_24_X,
       timeout: cdk.Duration.minutes(5),
       memorySize: 512,
       environment: {
@@ -177,9 +189,25 @@ export class SnapshotSleuthStack extends cdk.Stack {
       entry: require.resolve('@snapshot-sleuth/lambda-ts/src/handlers/aggregation'),
       description: 'Aggregates forensic tool results into case summary',
       timeout: cdk.Duration.minutes(10),
+      memorySize: 2048, // It holds all findings of a tool at once
     });
 
-    this.storage.evidenceBucket.grantReadWrite(aggregateResults);
+    // The bucket's own grant methods also allow deleting evidence or changing its retention
+    const { evidenceBucket } = this.storage;
+    aggregateResults.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['s3:GetObject'],
+      resources: [evidenceBucket.arnForObjects('cases/*')],
+    }));
+    aggregateResults.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['s3:PutObject'],
+      resources: [evidenceBucket.arnForObjects('cases/*/summary.json')],
+    }));
+    // Without this, S3 reports missing results as "access denied"
+    aggregateResults.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['s3:ListBucket'],
+      resources: [evidenceBucket.bucketArn],
+    }));
+    encryptionKey.grant(aggregateResults, 'kms:Decrypt', 'kms:GenerateDataKey');
 
     // Send Notification Lambda
     const sendNotification = new lambdaNode.NodejsFunction(this, 'SendNotificationFn', {
@@ -187,100 +215,18 @@ export class SnapshotSleuthStack extends cdk.Stack {
       functionName: `${projectName}-${environment}-send-notification`,
       entry: require.resolve('@snapshot-sleuth/lambda-ts/src/handlers/send-notification'),
       description: 'Sends workflow completion notifications',
+      environment: {
+        ...commonProps.environment,
+        TOPIC_ARN: this.monitoring.alarmTopic.topicArn,
+      },
     });
 
-    // Create Volume Lambda (creates EBS volume from snapshot)
-    const createVolume = new lambda.Function(this, 'CreateVolumeFn', {
-      ...commonProps,
-      functionName: `${projectName}-${environment}-create-volume`,
-      code: lambda.Code.fromInline(`
-        const { EC2Client, CreateVolumeCommand, DescribeSnapshotsCommand } = require('@aws-sdk/client-ec2');
-        const ec2 = new EC2Client({});
-
-        exports.handler = async (event) => {
-          const { snapshotId, availabilityZone } = event;
-
-          // Get snapshot info
-          const snapshot = await ec2.send(new DescribeSnapshotsCommand({
-            SnapshotIds: [snapshotId]
-          }));
-
-          const volumeSize = snapshot.Snapshots[0].VolumeSize;
-
-          // Create volume from snapshot
-          const volume = await ec2.send(new CreateVolumeCommand({
-            SnapshotId: snapshotId,
-            AvailabilityZone: availabilityZone,
-            VolumeType: 'gp3',
-            Encrypted: true,
-            TagSpecifications: [{
-              ResourceType: 'volume',
-              Tags: [
-                { Key: 'Name', Value: \`forensics-\${event.caseId}\` },
-                { Key: 'CaseId', Value: event.caseId },
-                { Key: 'SnapshotId', Value: snapshotId },
-                { Key: 'Purpose', Value: 'ForensicAnalysis' }
-              ]
-            }]
-          }));
-
-          return {
-            volumeId: volume.VolumeId,
-            volumeSize,
-            snapshotId,
-            caseId: event.caseId,
-            availabilityZone
-          };
-        };
-      `),
-      handler: 'index.handler',
-      description: 'Creates EBS volume from snapshot for forensic analysis',
-    });
-
-    createVolume.addToRolePolicy(new iam.PolicyStatement({
-      actions: [
-        'ec2:CreateVolume',
-        'ec2:DescribeSnapshots',
-        'ec2:CreateTags',
-      ],
-      resources: ['*'],
-    }));
-
-    kmsKey.grantEncryptDecrypt(createVolume);
-
-    // Delete Volume Lambda (cleanup)
-    const deleteVolume = new lambda.Function(this, 'DeleteVolumeFn', {
-      ...commonProps,
-      functionName: `${projectName}-${environment}-delete-volume`,
-      code: lambda.Code.fromInline(`
-        const { EC2Client, DeleteVolumeCommand } = require('@aws-sdk/client-ec2');
-        const ec2 = new EC2Client({});
-
-        exports.handler = async (event) => {
-          const { volumeId } = event;
-
-          await ec2.send(new DeleteVolumeCommand({
-            VolumeId: volumeId
-          }));
-
-          return { volumeId, deleted: true };
-        };
-      `),
-      handler: 'index.handler',
-      description: 'Deletes EBS volume after forensic analysis',
-    });
-
-    deleteVolume.addToRolePolicy(new iam.PolicyStatement({
-      actions: ['ec2:DeleteVolume'],
-      resources: ['*'],
-    }));
+    this.monitoring.alarmTopic.grantPublish(sendNotification);
 
     return {
       validateSnapshot,
       aggregateResults,
       sendNotification,
-      createVolume,
-      deleteVolume,
     };
   }
 
@@ -294,12 +240,11 @@ export class SnapshotSleuthStack extends cdk.Stack {
     monitoring: MonitoringConstruct,
     fargateStack: FargateForensicsStack,
     vpcStack: ForensicsVpcStack,
+    encryptionKey: kms.IKey,
     lambdaFunctions: {
       validateSnapshot: lambda.Function;
       aggregateResults: lambda.Function;
       sendNotification: lambda.Function;
-      createVolume: lambda.Function;
-      deleteVolume: lambda.Function;
     }
   ): stepfunctions.StateMachine {
     // Step 1: Validate Snapshot
@@ -315,30 +260,12 @@ export class SnapshotSleuthStack extends cdk.Stack {
         'caseId.$': "States.Format('case-{}', States.UUID())",
         'snapshotId.$': '$.snapshotId',
         'region.$': '$.region',
-        'volumeSize.$': '$.validation.Payload.snapshot.volumeSize',
         'timestamp.$': '$$.State.EnteredTime',
       },
       resultPath: '$.case',
     });
 
-    // Step 3: Create EBS Volume from Snapshot
-    const createVolume = new tasks.LambdaInvoke(this, 'CreateEBSVolume', {
-      lambdaFunction: lambdaFunctions.createVolume,
-      payload: stepfunctions.TaskInput.fromObject({
-        'snapshotId.$': '$.snapshotId',
-        'caseId.$': '$.case.caseId',
-        'availabilityZone.$': "States.Format('{}a', $.region)",
-      }),
-      resultPath: '$.volume',
-      retryOnServiceExceptions: true,
-    });
-
-    // Step 4: Wait for Volume Available
-    const waitForVolume = new stepfunctions.Wait(this, 'WaitForVolumeAvailable', {
-      time: stepfunctions.WaitTime.duration(cdk.Duration.seconds(30)),
-    });
-
-    // Step 5: Run Forensic Tools in Parallel
+    // Step 3: Run Forensic Tools in Parallel
     const runForensicTools = new stepfunctions.Parallel(this, 'RunForensicTools', {
       resultPath: '$.toolResults',
     });
@@ -350,7 +277,7 @@ export class SnapshotSleuthStack extends cdk.Stack {
       const isCritical = toolConfig.critical;
 
       // Create the Fargate task
-      const runTask = new tasks.EcsRunTask(this, `Run${this.toPascalCase(tool)}`, {
+      const runTask = new EvidenceRunTask(this, `Run${this.toPascalCase(tool)}`, {
         integrationPattern: stepfunctions.IntegrationPattern.RUN_JOB,
         cluster: fargateStack.cluster,
         taskDefinition: fargateStack.taskDefinitions[tool],
@@ -365,19 +292,30 @@ export class SnapshotSleuthStack extends cdk.Stack {
           environment: [
             { name: 'CASE_ID', value: stepfunctions.JsonPath.stringAt('$.case.caseId') },
             { name: 'SNAPSHOT_ID', value: stepfunctions.JsonPath.stringAt('$.snapshotId') },
-            { name: 'VOLUME_ID', value: stepfunctions.JsonPath.stringAt('$.volume.Payload.volumeId') },
           ],
         }],
+        taskTimeout: stepfunctions.Timeout.duration(
+          cdk.Duration.minutes(toolConfig.maxTimeoutMinutes)
+        ),
+        evidenceVolume: {
+          name: EVIDENCE_VOLUME,
+          snapshotIdPath: '$.snapshotId',
+          filesystemTypePath: '$.validation.Payload.filesystemType',
+          caseIdPath: '$.case.caseId',
+          infrastructureRole: fargateStack.infrastructureRole,
+          kmsKey: encryptionKey,
+        },
+        // The aggregator needs the same shape from successful and failed branches
+        resultSelector: { toolName: tool, status: 'success' },
         resultPath: '$.taskResult',
+        outputPath: '$.taskResult',
       });
 
       // Wrap in error handling
       const toolBranch = runTask.addCatch(
         new stepfunctions.Pass(this, `${this.toPascalCase(tool)}Failed`, {
-          result: stepfunctions.Result.fromObject({
-            toolName: tool,
-            status: 'failed',
-          }),
+          // The error as a whole, because it may lack its cause
+          parameters: { toolName: tool, status: 'failed', 'error.$': '$.error' },
         }),
         {
           errors: ['States.ALL'],
@@ -385,10 +323,20 @@ export class SnapshotSleuthStack extends cdk.Stack {
         }
       );
 
-      // Add retry for transient failures
+      // A task that ECS could not launch, such as for lack of capacity, took no time
+      runTask.addRetry({
+        errors: ['AmazonECS.Unknown'],
+        maxAttempts: 3,
+        backoffRate: 2,
+        interval: cdk.Duration.seconds(30),
+      });
+
+      // Add retry for transient failures, as often as fits in the time for all attempts.
+      // Reaching the workflow's own limit would discard the results of every tool.
+      const attemptsThatFit = Math.floor(TOOL_ATTEMPTS_MINUTES / toolConfig.maxTimeoutMinutes);
       runTask.addRetry({
         errors: ['States.TaskFailed'],
-        maxAttempts: isCritical ? 3 : 1,
+        maxAttempts: Math.min(isCritical ? 3 : 1, attemptsThatFit - 1),
         backoffRate: 2,
         interval: cdk.Duration.seconds(30),
       });
@@ -396,19 +344,25 @@ export class SnapshotSleuthStack extends cdk.Stack {
       runForensicTools.branch(toolBranch);
     }
 
-    // Step 6: Aggregate Results
+    // Step 4: Aggregate Results
     const aggregateResults = new tasks.LambdaInvoke(this, 'AggregateResults', {
       lambdaFunction: lambdaFunctions.aggregateResults,
       payload: stepfunctions.TaskInput.fromObject({
         'caseId.$': '$.case.caseId',
         'snapshotId.$': '$.snapshotId',
+        // As a whole, because a path to a detail that EC2 did not give would end the workflow
+        'snapshot.$': '$.validation.Payload.snapshot',
+        'execution': {
+          'arn.$': '$$.Execution.Id',
+          'startTime.$': '$$.Execution.StartTime',
+        },
         'evidenceBucket': storage.evidenceBucket.bucketName,
         'toolResults.$': '$.toolResults',
       }),
       resultPath: '$.aggregation',
     });
 
-    // Step 7: Send Notification
+    // Step 5: Send Notification
     const sendNotification = new tasks.LambdaInvoke(this, 'SendNotification', {
       lambdaFunction: lambdaFunctions.sendNotification,
       payload: stepfunctions.TaskInput.fromObject({
@@ -416,32 +370,16 @@ export class SnapshotSleuthStack extends cdk.Stack {
         'snapshotId.$': '$.snapshotId',
         'status.$': '$.aggregation.Payload.status',
         'summaryUri.$': '$.aggregation.Payload.summaryUri',
+        'summarySha256.$': '$.aggregation.Payload.summarySha256',
         'totalFindings.$': '$.aggregation.Payload.totalFindings',
         'criticalFindings.$': '$.aggregation.Payload.criticalFindings',
       }),
       resultPath: '$.notification',
     });
 
-    // Step 8: Cleanup (Delete EBS Volume)
-    const cleanupVolume = new tasks.LambdaInvoke(this, 'CleanupVolume', {
-      lambdaFunction: lambdaFunctions.deleteVolume,
-      payload: stepfunctions.TaskInput.fromObject({
-        'volumeId.$': '$.volume.Payload.volumeId',
-      }),
-      resultPath: '$.cleanup',
-    });
-
-    // Add catch for cleanup to ensure it runs even on failure
-    cleanupVolume.addCatch(
-      new stepfunctions.Pass(this, 'CleanupFailed', {
-        result: stepfunctions.Result.fromObject({ cleanupFailed: true }),
-      }),
-      { errors: ['States.ALL'] }
-    );
-
     // Success state
     const success = new stepfunctions.Succeed(this, 'WorkflowComplete', {
-      comment: 'Forensic analysis completed successfully',
+      comment: 'The case has a summary, whose status can be completed or partial',
     });
 
     // Failure state
@@ -458,19 +396,53 @@ export class SnapshotSleuthStack extends cdk.Stack {
       )
       .otherwise(success);
 
+    // The aggregator cannot report its own failure if it runs out of memory or time
+    const notifySummaryFailed = new tasks.LambdaInvoke(this, 'NotifySummaryFailed', {
+      lambdaFunction: lambdaFunctions.sendNotification,
+      payload: stepfunctions.TaskInput.fromObject({
+        'caseId.$': '$.case.caseId',
+        'snapshotId.$': '$.snapshotId',
+        'status': 'failed',
+        'resultsUri.$': `States.Format('s3://${storage.evidenceBucket.bucketName}/cases/{}/', $.case.caseId)`,
+      }),
+      resultPath: '$.notification',
+    });
+    notifySummaryFailed.addCatch(failure, { resultPath: '$.notification' });
+    aggregateResults.addCatch(notifySummaryFailed.next(failure), { resultPath: '$.aggregation' });
+
+    // The results are already stored, so an undelivered notification must not fail the case.
+    // It raises an alarm of its own.
+    sendNotification.addCatch(checkStatus, { resultPath: '$.notification' });
+
+    // Nothing was analyzed, so there is no case. The state is the error here, and is used as a
+    // whole: a path to a detail that is missing would end the workflow without a message.
+    const refused = new stepfunctions.Fail(this, 'SnapshotRefused', {
+      error: 'SnapshotRefused',
+      causePath: 'States.JsonToString($)',
+    });
+    const notifyRefused = new tasks.LambdaInvoke(this, 'NotifyRefused', {
+      lambdaFunction: lambdaFunctions.sendNotification,
+      payload: stepfunctions.TaskInput.fromObject({
+        'status': 'refused',
+        'error.$': '$',
+        'input.$': '$$.Execution.Input',
+        'executionArn.$': '$$.Execution.Id',
+      }),
+      resultPath: stepfunctions.JsonPath.DISCARD,
+    });
+    notifyRefused.addCatch(refused, { resultPath: stepfunctions.JsonPath.DISCARD });
+    validateSnapshot.addCatch(notifyRefused.next(refused));
+
     // Define workflow
     const definition = validateSnapshot
       .next(generateCaseId)
-      .next(createVolume)
-      .next(waitForVolume)
       .next(runForensicTools)
       .next(aggregateResults)
       .next(sendNotification)
-      .next(cleanupVolume)
       .next(checkStatus);
 
     // Create state machine
-    const stateMachine = new stepfunctions.StateMachine(this, 'ForensicWorkflow', {
+    return new stepfunctions.StateMachine(this, 'ForensicWorkflow', {
       stateMachineName: `${projectName}-${environment}-workflow`,
       definitionBody: stepfunctions.DefinitionBody.fromChainable(definition),
       logs: {
@@ -478,13 +450,8 @@ export class SnapshotSleuthStack extends cdk.Stack {
         level: stepfunctions.LogLevel.ALL,
       },
       tracingEnabled: true,
-      timeout: cdk.Duration.hours(6),
+      timeout: cdk.Duration.hours(WORKFLOW_LIMIT_HOURS),
     });
-
-    // Grant permissions
-    fargateStack.cluster.grantTaskProtection(stateMachine);
-
-    return stateMachine;
   }
 
   /**

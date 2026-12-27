@@ -2,17 +2,19 @@
   "name": "@snapshot-sleuth/cdk",
   "version": "1.0.0",
   "description": "AWS CDK infrastructure for Snapshot Sleuth",
-  "main": "lib/index.js",
-  "types": "lib/index.d.ts",
+  "main": "dist/lib/index.js",
+  "types": "dist/lib/index.d.ts",
   "scripts": {
     "build": "tsc",
     "watch": "tsc -w",
-    "clean": "rm -rf lib cdk.out",
+    "clean": "rm -rf dist cdk.out",
     "lint": "eslint bin lib --ext .ts",
     "typecheck": "tsc --noEmit",
+    "test": "bun test",
     "cdk": "cdk"
   },
   "dependencies": {
+    "@snapshot-sleuth/lambda-ts": "workspace:*",
     "@snapshot-sleuth/shared": "workspace:*",
     "aws-cdk-lib": "^2.125.0",
     "constructs": "^10.3.0"

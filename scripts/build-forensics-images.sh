@@ -12,6 +12,8 @@
 #   --region <aws>  AWS region (default: us-east-1)
 #   --account <id>  AWS account ID (auto-detected if not provided)
 #
+# Set PROJECT_NAME to the same value as for the deployment (default: snapshot-sleuth)
+#
 
 set -euo pipefail
 
@@ -21,7 +23,7 @@ SPECIFIC_TOOL=""
 TAG="latest"
 REGION="${AWS_REGION:-us-east-1}"
 ACCOUNT_ID="${AWS_ACCOUNT_ID:-}"
-PROJECT_NAME="snapshot-sleuth"
+PROJECT_NAME="${PROJECT_NAME:-snapshot-sleuth}"
 
 # Colors for output
 RED='\033[0;31m'
@@ -104,8 +106,10 @@ if [[ "$PUSH" == "true" ]]; then
 fi
 
 # Build function
+# Arguments: tool name, whether to push (default: the --push setting)
 build_image() {
   local tool=$1
+  local push=${2:-$PUSH}
   local dockerfile_dir
 
   if [[ "$tool" == "forensics-base" ]]; then
@@ -130,12 +134,13 @@ build_image() {
     --file "$dockerfile_dir/Dockerfile" \
     --tag "$local_tag" \
     --build-arg BUILDKIT_INLINE_CACHE=1 \
+    --build-arg BASE_IMAGE="${PROJECT_NAME}/forensics-base:${TAG}" \
     "$dockerfile_dir"
 
   echo -e "${GREEN}Built: $local_tag${NC}"
 
   # Push if requested
-  if [[ "$PUSH" == "true" ]]; then
+  if [[ "$push" == "true" ]]; then
     echo -e "${YELLOW}Pushing to ECR...${NC}"
     docker tag "$local_tag" "$ecr_tag"
     docker push "$ecr_tag"
@@ -149,6 +154,10 @@ build_image() {
 if [[ -n "$SPECIFIC_TOOL" ]]; then
   # Build specific tool only
   if [[ "$SPECIFIC_TOOL" == "forensics-base" ]] || [[ " ${TOOLS[*]} " =~ " ${SPECIFIC_TOOL} " ]]; then
+    # Tool images extend the local base image, so make sure it exists
+    if [[ "$SPECIFIC_TOOL" != "forensics-base" ]]; then
+      build_image "forensics-base" false
+    fi
     build_image "$SPECIFIC_TOOL"
   else
     echo -e "${RED}Unknown tool: $SPECIFIC_TOOL${NC}"
