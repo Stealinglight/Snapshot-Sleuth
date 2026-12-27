@@ -5,6 +5,8 @@ Runs Plaso's log2timeline with the same arguments, after correcting mistakes in 
   any case. If one is a pipe, that waits forever for a program at its other end. An error
   instead would end the whole extraction, so Plaso sees an empty file in place of the pipe. The
   timeline still lists it as a pipe.
+- It opens the files next to a database or a cache by their names, also if they are links. Those
+  lead to the files of this container instead of the disk, so Plaso sees an empty file there too.
 - Settings that are not UTF-8, or that Plaso does not expect, ended the whole extraction.
 - A time that it cannot convert, which any user can write to a file, made it wait forever.
 - After some lines that it cannot read, or a large hole, Plaso ended a text log.
@@ -102,9 +104,15 @@ class LoginRecords(io.BytesIO):
         return len(self.getbuffer())
 
 
+def is_behind_link(location):
+    """Whether a link on the disk leads to this path. The path of the disk itself may contain links."""
+    mount = sys.argv[-1]
+    return os.path.realpath(location) != os.path.join(os.path.realpath(mount), os.path.relpath(location, mount))
+
+
 def open_regular_file(self, mode="rb"):
     location = getattr(self._path_spec, "location", None)
-    if location and not stat.S_ISREG(os.stat(location).st_mode):
+    if location and (is_behind_link(location) or not stat.S_ISREG(os.stat(location).st_mode)):
         self._file_object = io.BytesIO()
         self._size = 0
         return None

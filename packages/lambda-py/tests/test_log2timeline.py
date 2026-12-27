@@ -490,6 +490,31 @@ def launcher(plaso, tmp_path, monkeypatch, make_tool):
         del sys.modules[name]
 
 
+@pytest.mark.parametrize("target", ["{outside}", "../../../outside", "real"], ids=["absolute", "relative", "on the disk"])
+@pytest.mark.parametrize("path", ["home/a/History-wal", "home/linked/History-wal"])
+def test_plaso_does_not_open_what_is_behind_a_link(launcher, disk, tmp_path, path, target):
+    # It opens the files next to a database by their names, and would read those of the container
+    (tmp_path / "outside").write_bytes(b"secret of the container")
+    (disk / "home/a").mkdir(parents=True)
+    (disk / "home/a/real").write_bytes(b"other file")
+    (disk / "home/a/History-wal").symlink_to(target.format(outside=tmp_path / "outside"))
+    (disk / "home/linked").symlink_to("a")
+    launcher.sys.argv = ["log2timeline", str(disk)]
+    file = launcher.os_file_io.OSFile(str(disk / path))
+    file._Open()
+    assert file._file_object.read() == b""
+    assert file._size == 0
+
+
+def test_plaso_opens_files_on_a_disk_that_is_mounted_behind_a_link(launcher, disk, tmp_path):
+    (disk / "file").write_bytes(b"content")
+    (tmp_path / "mount").symlink_to(disk)
+    launcher.sys.argv = ["log2timeline", f"{tmp_path}/mount/"]
+    file = launcher.os_file_io.OSFile(f"{tmp_path}/mount/file")
+    file._Open()
+    assert file._file_object.read() == b"content"
+
+
 def test_plaso_does_not_stop_after_lines_that_it_rejected(launcher):
     # It would take its buffer for full after some of them, and end after the first MB
     reader = launcher.text_parser.EncodedTextReader()
